@@ -1,0 +1,1482 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Skelet Kamerası 3D</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; color: #cfefff;
+    font-family: "Segoe UI", system-ui, sans-serif; }
+  video { display: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #panel { position: fixed; top: 10px; left: 10px; display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap;
+    background: rgba(0,20,30,.72); backdrop-filter: blur(8px); padding: 8px 12px; border-radius: 12px;
+    border: 1px solid rgba(120,220,255,.2); z-index: 5; font-size: 13px; max-width: calc(100% - 70px); }
+  #panel input[type=range] { width: 90px; accent-color: #5fd8ff; vertical-align: middle; }
+  #panel input[type=checkbox] { accent-color: #5fd8ff; vertical-align: middle; }
+  #panel select, #panel button { background: #0e3a4a; color: #cfefff; border: 1px solid #2a7a96; border-radius: 8px;
+    padding: 4px 10px; cursor: pointer; font-size: 13px; }
+  #hide { position: fixed; top: 10px; right: 10px; z-index: 6; background: rgba(0,20,30,.72); color: #cfefff;
+    border: 1px solid rgba(120,220,255,.3); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+  #status { opacity: .85; }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 18px; background: radial-gradient(circle at 50% 40%, #2a2216, #000);
+    z-index: 10; text-align: center; padding: 20px; }
+  #start h1 { font-size: 46px; color: #fff6e6; text-shadow: 0 0 24px #c9a46a; }
+  #start p { max-width: 620px; line-height: 1.6; opacity: .85; color: #f3e6d0; }
+  #start button { font-size: 20px; padding: 14px 34px; border-radius: 999px; border: none; cursor: pointer;
+    background: linear-gradient(135deg, #e9d8b4, #fff6e2); color: #3a2a14; font-weight: 700;
+    box-shadow: 0 8px 30px rgba(233,216,180,.35); }
+  #start button:disabled { opacity: .6; cursor: wait; }
+  #err { color: #ff7b7b; max-width: 520px; }
+  body { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+  /* telefon: panel ekranın aşağısında, barmaqla basmaq üçün böyük düymələr */
+  @media (max-width: 760px), (pointer: coarse) {
+    #panel { top: auto; bottom: max(10px, env(safe-area-inset-bottom)); left: 8px; right: 8px; max-width: none;
+      max-height: 55vh; overflow-y: auto; font-size: 15px; gap: 10px 14px; padding: 12px; }
+    #panel label { display: flex; align-items: center; gap: 8px; }
+    #panel select, #panel button { font-size: 15px; min-height: 40px; padding: 6px 12px; }
+    #panel input[type=range] { width: 120px; }
+    #panel input[type=checkbox] { width: 22px; height: 22px; }
+    #hide { top: max(10px, env(safe-area-inset-top)); width: 48px; height: 48px; font-size: 22px; border-radius: 12px; }
+    #start h1 { font-size: 32px; }
+    #start p { font-size: 15px; }
+  }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<video id="video" playsinline muted></video>
+<canvas id="bg"></canvas>
+<div id="glwrap"></div>
+<canvas id="ov"></canvas>
+
+<button id="hide" title="Paneli gizlət / göstər">☰</button>
+<div id="panel">
+  <label>Görünüş
+    <select id="style">
+      <option value="real">🦴 Real sümük</option>
+      <option value="xray">☢️ Rentgen</option>
+    </select>
+  </label>
+  <label title="Neçə adamı axtarsın? Az olduqca daha sürətli və daha az səhv">Adam sayı
+    <select id="people"><option>1</option><option selected>2</option><option>3</option><option>4</option></select>
+  </label>
+  <label title="Sürətli — zəif kompüter üçün; Ən dəqiq — güclü kompüter üçün">Keyfiyyət
+    <select id="quality">
+      <option value="pose_landmarker_lite">⚡ Sürətli</option>
+      <option value="pose_landmarker_full" selected>⚖️ Normal</option>
+      <option value="pose_landmarker_heavy">🎯 Ən dəqiq</option>
+    </select>
+  </label>
+  <label title="Tam sola çəksən — kamera tam qaranlıq olur, yalnız skelet görünür">Kamera işığı <input id="flesh" type="range" min="0" max="100" value="40"></label>
+  <button id="darkBtn" title="Kameranı tam qaranlıq et / geri qaytar">🌑 Qaranlıq</button>
+  <label>İşıq / parıltı <input id="glow" type="range" min="0" max="100" value="55"></label>
+  <label title="Çox olanda skelet tam sabit durur, az olanda daha cəld izləyir">Sabitlik <input id="stable" type="range" min="0" max="100" value="75"></label>
+  <label><input id="shadows" type="checkbox" checked> 3D kölgələr</label>
+  <label><input id="organs" type="checkbox"> Ürək və ağciyər</label>
+  <label><input id="brain" type="checkbox" checked> Beyin yoxlaması 😂</label>
+  <label title="Bədənini kadrdan silir, yalnız skelet qalır"><input id="invis" type="checkbox"> Görünməz bədən</label>
+  <button id="bgBtn" title="Kadrdan çıx — 3 saniyə sonra boş otağın şəkli çəkilir">🚪 Boş otağı yadda saxla</button>
+  <button id="snap">📸 Şəkil çək</button>
+  <span id="status">Kamera gözlənilir…</span>
+</div>
+
+<div id="start">
+  <h1>🦴 Skelet Kamerası 3D</h1>
+  <p>Əsl 3D skelet: hər sümük həcmli modeldir, real işıq və kölgəsi var. Yana dönəndə skelet də yandan görünür,
+     başını çevirəndə kəllə dönür, ağzını açanda çənə açılır. Kadrda bir neçə adam olsa, hər birinin skeleti ayrıca görünür.<br>
+     Bütün bədənin görünməsi üçün kameradan 2–3 metr uzaqlaş.<br>
+     Görüntü heç yerə göndərilmir, hər şey sənin kompüterində işləyir.</p>
+  <button id="startBtn">Başla</button>
+  <div id="err"></div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const MP_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+let MP = null;
+
+const $ = id => document.getElementById(id);
+const video = $('video');
+const bgC = $('bg'), bctx = bgC.getContext('2d');
+const ovC = $('ov'), octx = ovC.getContext('2d');
+const statusEl = $('status'), startBtn = $('startBtn'), errEl = $('err');
+const styleEl = $('style'), fleshEl = $('flesh'), glowEl = $('glow'), stableEl = $('stable');
+const organsEl = $('organs'), brainEl = $('brain'), invisEl = $('invis'), shadowsEl = $('shadows');
+const peopleEl = $('people'), qualityEl = $('quality');
+$('hide').onclick = () => { const p = $('panel'); p.style.display = p.style.display === 'none' ? '' : 'none'; };
+let savedLight = 40;
+$('darkBtn').onclick = () => {
+  if (+fleshEl.value > 0) { savedLight = +fleshEl.value; fleshEl.value = 0; $('darkBtn').textContent = '🌕 İşıq'; }
+  else { fleshEl.value = savedLight || 40; $('darkBtn').textContent = '🌑 Qaranlıq'; }
+};
+
+const maxPeople = () => +peopleEl.value || 2;
+// Telefon / planşet: yüngül ilkin ayarlar (1 adam, sürətli model, 3D kölgəsiz), panel bağlı başlayır
+const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+  (navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900);
+if (IS_MOBILE) {
+  peopleEl.value = '1';
+  qualityEl.value = 'pose_landmarker_lite';
+  shadowsEl.checked = false;
+  $('panel').style.display = 'none';
+}
+const FACE_IDS = [1, 10, 13, 14, 152, 168, 234, 454];
+const F_NOSE = 0, F_TOP = 1, F_ULIP = 2, F_LLIP = 3, F_CHIN = 4, F_BRIDGE = 5, F_CHEEK1 = 6, F_CHEEK2 = 7;
+
+// ============================================================
+//                    THREE.JS SƏHNƏSİ
+// Ortoqrafik kamera: 1 vahid = 1 ekran pikseli, ona görə skelet videoya tam üst-üstə düşür.
+// ============================================================
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setClearColor(0x000000, 0);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.9;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+$('glwrap').appendChild(renderer.domElement);
+const glC = renderer.domElement;
+
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(0, 1, 0, -1, -20000, 20000);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const hemi = new THREE.HemisphereLight(0xfff3e0, 0x2a2018, 0.9);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff1dc, 2.6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 1.2;
+scene.add(sun); scene.add(sun.target);
+
+let W = 0, H = 0, DPR = 1;
+function layout() {
+  DPR = window.devicePixelRatio || 1;
+  W = window.innerWidth; H = window.innerHeight;
+  for (const c of [bgC, ovC]) { c.width = W * DPR; c.height = H * DPR; }
+  bctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  octx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  renderer.setPixelRatio(Math.min(DPR, IS_MOBILE ? 1 : 1.5));
+  renderer.setSize(W, H);
+  camera.left = 0; camera.right = W; camera.top = 0; camera.bottom = -H;
+  camera.updateProjectionMatrix();
+  const D = Math.max(W, H);
+  sun.position.set(W * 0.5 - 0.55 * D, -H * 0.5 + 0.9 * D, 1.3 * D);
+  sun.target.position.set(W * 0.5, -H * 0.5, 0);
+  const sc = sun.shadow.camera;
+  sc.left = -D; sc.right = D; sc.top = D; sc.bottom = -D; sc.near = 1; sc.far = 6 * D;
+  sc.updateProjectionMatrix();
+}
+window.addEventListener('resize', layout);
+layout();
+
+// ---------- Materiallar ----------
+const XRAY_VS = `
+  varying vec3 vN;
+  void main() {
+    vN = normalize(normalMatrix * normal);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+const XRAY_FS = `
+  uniform vec3 uColor; uniform float uOpacity; uniform float uStrength;
+  varying vec3 vN;
+  void main() {
+    float f = 1.0 - abs(normalize(vN).z);           // kənarlar parlaq — əsl rentgen kimi
+    float a = (pow(f, 1.7) * 0.85 + 0.1) * uStrength * uOpacity;
+    gl_FragColor = vec4(uColor * (0.55 + 0.9 * f), a);
+  }`;
+function xrayMat(color, strength) {
+  const m = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(color) }, uOpacity: { value: 1 }, uStrength: { value: strength } },
+    vertexShader: XRAY_VS, fragmentShader: XRAY_FS,
+    transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  });
+  m.userData.base = strength; m.userData.xray = true;
+  return m;
+}
+function std(params) {
+  const m = new THREE.MeshStandardMaterial(Object.assign({ side: THREE.DoubleSide, vertexColors: true }, params));
+  m.userData.base = m.opacity; m.userData.baseT = m.transparent;
+  return m;
+}
+const BRAIN_TEX = (() => {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 200;
+  const x = c.getContext('2d');
+  x.fillStyle = 'rgba(40,20,10,0.62)';
+  x.beginPath(); x.ellipse(256, 100, 248, 94, 0, 0, Math.PI * 2); x.fill();
+  x.setLineDash([14, 12]); x.lineWidth = 6; x.strokeStyle = 'rgba(255,110,110,0.85)'; x.stroke();
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.font = '900 92px "Segoe UI", Impact, sans-serif';
+  x.shadowColor = 'rgba(255,50,50,0.95)'; x.shadowBlur = 18;
+  x.fillStyle = '#ff4a4a'; x.fillText('BOŞDUR', 256, 88);
+  x.shadowBlur = 0; x.font = '600 30px "Segoe UI", sans-serif'; x.fillStyle = '#ffeedd';
+  x.fillText('beyin tapılmadı 🕸️', 256, 160);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+function makeMats() {
+  return {
+    real: {
+      bone: std({ color: 0xd9c49c, roughness: 0.62, metalness: 0, envMapIntensity: 0.3 }),
+      tooth: std({ color: 0xf2e9d2, roughness: 0.3, metalness: 0, envMapIntensity: 0.6 }),
+      cart: std({ color: 0xcfc6b4, roughness: 0.35, transparent: true, opacity: 0.92, envMapIntensity: 0.6 }),
+      dark: std({ color: 0x1a120a, roughness: 1, envMapIntensity: 0 }),
+      heart: std({ color: 0xa8182a, roughness: 0.4, emissive: 0x3a0008, envMapIntensity: 0.6 }),
+      lung: std({ color: 0xe8a3a3, roughness: 0.7, transparent: true, opacity: 0.28, depthWrite: false }),
+      text: (() => { const m = new THREE.MeshBasicMaterial({ map: BRAIN_TEX, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4 }); m.userData.base = 1; m.userData.baseT = true; return m; })(),
+    },
+    xray: {
+      bone: xrayMat(0x9fe6ff, 1.0),
+      tooth: xrayMat(0xd8f6ff, 1.4),
+      cart: xrayMat(0x6fb8d8, 0.45),
+      dark: xrayMat(0x000000, 0.0),
+      heart: xrayMat(0xff6f8f, 1.2),
+      lung: xrayMat(0x4f9cc0, 0.22),
+      text: (() => { const m = new THREE.MeshBasicMaterial({ map: BRAIN_TEX, transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide }); m.userData.base = 1; m.userData.baseT = true; return m; })(),
+    },
+  };
+}
+
+// ============================================================
+//                 3D SÜMÜK HƏNDƏSƏSİ (bir dəfə qurulur)
+// ============================================================
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const smooth = (a, b, t) => { const u = Math.min(1, Math.max(0, (t - a) / (b - a))); return u * u * (3 - 2 * u); };
+
+function prep(g) {
+  for (const a of ['uv', 'uv1', 'normal']) if (g.getAttribute(a)) g.deleteAttribute(a);
+  const m = mergeVertices(g, 1e-4);
+  m.computeVertexNormals();
+  if (!m.getAttribute('color')) {
+    const n = m.getAttribute('position').count;
+    m.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+  }
+  return m;
+}
+const merge = list => mergeGeometries(list.map(prep), false);
+// həndəsəni bir az tündləşdir (kölgədə qalan hissələr üçün)
+function tint(g, v) {
+  const m = prep(g), c = m.getAttribute('color');
+  for (let i = 0; i < c.count; i++) c.setXYZ(i, c.getX(i) * v, c.getY(i) * v, c.getZ(i) * v);
+  return m;
+}
+
+// boru/lent: əyri boyunca elliptik kəsik (w — N istiqamətində, h — B istiqamətində)
+function sweep(points, { ref = V(0, 1, 0), w = () => 0.02, h = () => 0.02, seg = 28, radial = 10 } = {}) {
+  const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
+  const pos = [], idx = [];
+  const T = V(0, 0, 0), N = V(0, 0, 0), B = V(0, 0, 0), P = V(0, 0, 0);
+  for (let i = 0; i <= seg; i++) {
+    const t = i / seg; curve.getPointAt(t, P); curve.getTangentAt(t, T);
+    N.crossVectors(T, ref); if (N.lengthSq() < 1e-8) N.set(1, 0, 0); N.normalize();
+    B.crossVectors(N, T).normalize();
+    const ww = w(t), hh = h(t);
+    for (let j = 0; j < radial; j++) {
+      const a = j / radial * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+      pos.push(P.x + N.x * c * ww + B.x * s * hh, P.y + N.y * c * ww + B.y * s * hh, P.z + N.z * c * ww + B.z * s * hh);
+    }
+  }
+  for (let i = 0; i < seg; i++) for (let j = 0; j < radial; j++) {
+    const a = i * radial + j, b = i * radial + (j + 1) % radial, c = (i + 1) * radial + j, d = (i + 1) * radial + (j + 1) % radial;
+    idx.push(a, c, b, b, c, d);
+  }
+  for (const [end, base] of [[0, 0], [1, seg * radial]]) {
+    const ci = pos.length / 3; const p = curve.getPointAt(end); pos.push(p.x, p.y, p.z);
+    for (let j = 0; j < radial; j++) idx.push(ci, base + j, base + (j + 1) % radial);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  return g;
+}
+const tubeR = (pts, r, o = {}) => sweep(pts, Object.assign({ w: () => r, h: () => r }, o));
+
+// sferanı formaya sal: fn(x,y,z vahid istiqamət) → [x, y, z, işıqlılıq]
+function sculpt(ws, hs, fn) {
+  const g = new THREE.SphereGeometry(1, ws, hs);
+  g.deleteAttribute('uv'); g.deleteAttribute('normal');
+  const m = mergeVertices(g, 1e-5);
+  const pos = m.getAttribute('position');
+  const col = new Float32Array(pos.count * 3);
+  const p = V(0, 0, 0);
+  for (let i = 0; i < pos.count; i++) {
+    p.fromBufferAttribute(pos, i).normalize();
+    const [x, y, z, ao] = fn(p.x, p.y, p.z);
+    pos.setXYZ(i, x, y, z);
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = ao;
+  }
+  m.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return m;
+}
+const ellipsoid = (c, rx, ry, rz, seg = 16) => { const g = new THREE.SphereGeometry(1, seg, Math.round(seg * 0.7)); g.scale(rx, ry, rz); g.translate(c.x, c.y, c.z); return g; };
+
+// Uzun sümük (sm ilə): Y oxu boyunca 0 → L; r0/r1 — uclar, rs — gövdə; cond — iki kondil
+function longBone({ L, r0, rs, r1, cond0 = false, cond1 = false, tip = false }) {
+  const prof = [[0, 0.02], [0.3 * r0, 0.75 * r0], [0.75 * r0, r0], [1.4 * r0, 0.85 * r0], [Math.min(L * 0.3, 2.4 * r0), rs * 1.15],
+                [L * 0.5, rs], [Math.max(L * 0.7, L - 2.4 * r1), rs * 1.15], [L - 1.4 * r1, 0.85 * r1], [L - 0.75 * r1, r1],
+                [L - 0.3 * r1, 0.75 * r1], [L, tip ? 0.35 * r1 : 0.02]].sort((a, b) => a[0] - b[0]);
+  const parts = [new THREE.LatheGeometry(prof.map(([y, r]) => new THREE.Vector2(Math.max(r, 0.02), y)), 18)];
+  const cond = (y, r) => { for (const s of [-1, 1]) { const sp = new THREE.SphereGeometry(r * 0.6, 14, 10); sp.translate(s * r * 0.5, y, 0); parts.push(sp); } };
+  if (cond0) cond(r0 * 0.55, r0);
+  if (cond1) cond(L - r1 * 0.55, r1);
+  return merge(parts);
+}
+
+const BL = { humerus: 32, radius: 24, ulna: 26.5, femur: 42, femNeck: 6, tibia: 37, fibula: 36, metacarpal: 6.5, ph1: 4, ph2: 2.6, ph3: 2,
+             metatarsal: 7, toe1: 3, toe2: 2, vert: 1 };
+
+function buildLibrary() {
+  const G = {};
+  G.humerus = longBone({ L: BL.humerus, r0: 1.7, rs: 1.0, r1: 1.7, cond1: true });
+  G.radius = longBone({ L: BL.radius, r0: 1.0, rs: 0.65, r1: 1.4 });
+  G.ulna = longBone({ L: BL.ulna, r0: 1.5, rs: 0.65, r1: 0.75 });
+  G.femur = longBone({ L: BL.femur, r0: 1.9, rs: 1.35, r1: 2.6, cond1: true });
+  G.femNeck = longBone({ L: BL.femNeck, r0: 1.4, rs: 1.3, r1: 1.6 });
+  G.tibia = longBone({ L: BL.tibia, r0: 3.0, rs: 1.2, r1: 1.7, cond0: true });
+  G.fibula = longBone({ L: BL.fibula, r0: 1.1, rs: 0.55, r1: 1.0 });
+  G.metacarpal = longBone({ L: BL.metacarpal, r0: 0.75, rs: 0.42, r1: 0.72 });
+  G.ph1 = longBone({ L: BL.ph1, r0: 0.66, rs: 0.4, r1: 0.55 });
+  G.ph2 = longBone({ L: BL.ph2, r0: 0.55, rs: 0.34, r1: 0.48 });
+  G.ph3 = longBone({ L: BL.ph3, r0: 0.48, rs: 0.3, r1: 0.4, tip: true });
+  G.metatarsal = longBone({ L: BL.metatarsal, r0: 0.85, rs: 0.45, r1: 0.8 });
+  G.toe1 = longBone({ L: BL.toe1, r0: 0.7, rs: 0.42, r1: 0.55 });
+  G.toe2 = longBone({ L: BL.toe2, r0: 0.55, rs: 0.38, r1: 0.4, tip: true });
+  G.ball = prep(new THREE.SphereGeometry(1, 20, 14));
+  // fəqərə (boyun üçün): gövdə + köndələn və tikanvari çıxıntılar; Y: 0 → 1
+  G.vert = vertebraGeo();
+  Object.assign(G, buildTorso(), buildPelvis(), buildSkull(), buildOrgans());
+  return G;
+}
+
+function vertebraGeo() {
+  const body = new THREE.CylinderGeometry(1, 1.05, 0.72, 18); body.translate(0, 0.5, 0);
+  const trans = tubeR([V(-2.2, 0.45, -0.6), V(0, 0.4, -0.9), V(2.2, 0.45, -0.6)], 0.28);
+  const spin = sweep([V(0, 0.42, -0.9), V(0, 0.6, -1.6), V(0, 0.85, -2.2)], { ref: V(1, 0, 0), w: t => 0.32 - 0.15 * t, h: () => 0.2 });
+  const arch = new THREE.TorusGeometry(0.75, 0.22, 8, 16, Math.PI); arch.rotateX(Math.PI / 2); arch.rotateZ(Math.PI); arch.translate(0, 0.45, -0.95);
+  return merge([body, trans, spin, arch]);
+}
+
+// ---------- Gövdə: qabırğalar, döş sümüyü, körpücüklər, kürək sümükləri, onurğa ----------
+// Vahidlər: x, z — çiyin eni (Sw); y — gövdə uzunluğu (çiyin → omba)
+const RIB_HW = [0.15, 0.22, 0.27, 0.3, 0.32, 0.335, 0.34, 0.335, 0.325, 0.31, 0.29, 0.26];
+const STERNUM_Y = [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3];
+function ribData(i) {
+  const hw = RIB_HW[i], rz = hw * 0.68, yb = -0.03 + i * 0.043;
+  const yfe = i < 7 ? STERNUM_Y[i] + 0.07 + 0.012 * i : [0.43, 0.48, 0.53, 0.56, 0.57][i - 7];
+  const ab = i < 7 ? 0.8 * Math.PI : i < 10 ? 0.76 * Math.PI : i === 10 ? 0.56 * Math.PI : 0.46 * Math.PI;
+  const ss = t => t * t * (3 - 2 * t);
+  const pt = (s, a) => V(s * hw * Math.sin(a), yb + (yfe - yb) * ss(a / ab) - 0.015 * Math.sin(Math.PI * a / ab), -rz * Math.cos(a));
+  let cartEnd = null;
+  if (i < 7) cartEnd = s => V(s * 0.055, STERNUM_Y[i] + 0.012, 0.2);
+  else if (i < 10) cartEnd = s => V(s * (0.07 + 0.06 * (i - 7)), 0.36 + 0.04 * (i - 7), 0.18 - 0.03 * (i - 7));
+  return { hw, rz, yb, ab, pt, cartEnd };
+}
+function extrudeShape(pts2, depth, z, bevel = 0.006) {
+  const sh = new THREE.Shape(pts2.map(([x, y]) => new THREE.Vector2(x, y)));
+  const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 6 });
+  g.translate(0, 0, z - depth / 2);
+  return g;
+}
+function placedVert(r, hgt, y, z) {
+  const g = vertebraGeo().clone(); g.scale(r, hgt, r); g.translate(0, y, z); return g;
+}
+function buildTorso() {
+  const bone = [], cart = [];
+  for (let i = 0; i < 12; i++) {
+    const R = ribData(i);
+    for (const s of [-1, 1]) {
+      const pts = [];
+      for (let k = 0; k <= 12; k++) pts.push(R.pt(s, 0.06 * Math.PI + (R.ab - 0.06 * Math.PI) * k / 12));
+      bone.push(sweep(pts, { w: () => 0.0075, h: t => (i === 0 ? 0.013 : 0.016) + 0.007 * t, seg: 30, radial: 8 }));
+      if (R.cartEnd) {
+        const a = pts[pts.length - 1], b = R.cartEnd(s);
+        const mid = V((a.x + b.x) / 2 + s * 0.02, Math.max(a.y, b.y) + 0.01, (a.z + b.z) / 2 + 0.03);
+        cart.push(sweep([a, mid, b], { w: () => 0.0075, h: () => 0.014, seg: 12, radial: 8 }));
+      }
+    }
+  }
+  // döş sümüyü: dəstək, gövdə, xəncərvari çıxıntı
+  bone.push(extrudeShape([[-0.08, 0], [-0.03, 0.006], [0, 0.022], [0.03, 0.006], [0.08, 0], [0.066, 0.09], [0.036, 0.11], [-0.036, 0.11], [-0.066, 0.09]], 0.025, 0.215));
+  bone.push(extrudeShape([[-0.036, 0.116], [0.036, 0.116], [0.046, 0.2], [0.042, 0.32], [0.026, 0.355], [-0.026, 0.355], [-0.042, 0.32], [-0.046, 0.2]], 0.022, 0.215));
+  bone.push(extrudeShape([[-0.016, 0.362], [0.016, 0.362], [0.006, 0.41], [-0.006, 0.41]], 0.012, 0.21, 0.003));
+  // körpücüklər (S forması) və kürək sümükləri
+  for (const s of [-1, 1]) {
+    bone.push(tubeR([V(s * 0.07, 0.004, 0.225), V(s * 0.18, -0.045, 0.25), V(s * 0.32, -0.05, 0.13), V(s * 0.45, -0.03, -0.02)], 0.017));
+    bone.push(ellipsoid(V(s * 0.07, 0.006, 0.225), 0.022, 0.02, 0.02, 10));
+    const sc = extrudeShape([[s * 0.15, -0.02], [s * 0.3, -0.04], [s * 0.39, 0.02], [s * 0.35, 0.14], [s * 0.24, 0.38], [s * 0.14, 0.2]], 0.012, 0);
+    sc.translate(-s * 0.28, 0, 0); sc.rotateY(s * 0.45); sc.translate(s * 0.28, 0, -0.27);
+    bone.push(tint(sc, 0.62));   // kürək sümüyü arxadadır — daha tünd
+    bone.push(tubeR([V(s * 0.15, 0.06, -0.32), V(s * 0.32, 0.0, -0.3), V(s * 0.46, -0.03, -0.1)], 0.014));
+  }
+  // onurğa: 12 döş fəqərəsi (qabırğa başları arasında) + 5 bel fəqərəsi, aralarında disklər
+  for (let k = 0; k < 12; k++) {
+    const y = -0.03 + k * 0.043 + 0.005, z = -RIB_HW[k] * 0.68 + 0.06, r = 0.032 + 0.0022 * k;
+    bone.push(placedVert(r, 0.036, y - 0.018, z));
+    const d = new THREE.CylinderGeometry(r * 0.95, r * 0.95, 0.008, 14); d.translate(0, y + 0.02, z); cart.push(d);
+  }
+  for (let k = 0; k < 5; k++) {
+    const y = 0.5 + k * 0.075, z = -0.12, r = 0.06 + 0.004 * k;
+    bone.push(placedVert(r, 0.06, y - 0.03, z));
+    const d = new THREE.CylinderGeometry(r * 0.95, r * 0.95, 0.016, 16); d.translate(0, y + 0.037, z); cart.push(d);
+  }
+  return { ribcage: merge(bone), ribcart: merge(cart) };
+}
+
+// ---------- Çanaq. Vahid: iki bud oynağı arası məsafə (Hw); mərkəz — oynaqların ortası ----------
+function wingGeo(s) {
+  const crest = new THREE.CatmullRomCurve3([V(s * 0.72, -0.36, 0.34), V(s * 0.86, -0.58, 0.12), V(s * 0.8, -0.78, -0.1), V(s * 0.56, -0.83, -0.3), V(s * 0.3, -0.7, -0.4)]);
+  const bot = new THREE.CatmullRomCurve3([V(s * 0.6, -0.18, 0.26), V(s * 0.55, -0.08, 0.08), V(s * 0.45, -0.12, -0.12), V(s * 0.3, -0.28, -0.3), V(s * 0.22, -0.45, -0.36)]);
+  const nu = 22, nv = 9, pos = [], idx = [];
+  const a = V(0, 0, 0), b = V(0, 0, 0);
+  for (let i = 0; i <= nu; i++) {
+    const u = i / nu; crest.getPointAt(u, a); bot.getPointAt(u, b);
+    for (let j = 0; j <= nv; j++) {
+      const v = j / nv, bulge = Math.sin(Math.PI * v) * Math.sin(Math.PI * u);
+      pos.push(a.x + (b.x - a.x) * v + s * 0.07 * bulge, a.y + (b.y - a.y) * v, a.z + (b.z - a.z) * v);
+    }
+  }
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+    const p = i * (nv + 1) + j;
+    idx.push(p, p + nv + 1, p + 1, p + 1, p + nv + 1, p + nv + 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+  // qalınlıq üçün ikinci təbəqə
+  const g2 = g.clone(); g2.translate(-s * 0.03, 0, 0);
+  const rim = tubeR([V(s * 0.72, -0.36, 0.34), V(s * 0.86, -0.58, 0.12), V(s * 0.8, -0.78, -0.1), V(s * 0.56, -0.83, -0.3), V(s * 0.3, -0.7, -0.4)], 0.035);
+  return [g, g2, rim];
+}
+function buildPelvis() {
+  const bone = [], dark = [], cart = [];
+  for (const s of [-1, 1]) {
+    bone.push(...wingGeo(s));
+    // qasıq-oturaq lövhəsi, ortasında qapalı dəlik
+    const plate = new THREE.Shape(); plate.absellipse(0, 0, 0.19, 0.155, 0, Math.PI * 2, false, 0);
+    const holeP = new THREE.Path(); holeP.absellipse(0, 0.005, 0.105, 0.078, 0, Math.PI * 2, true, 0.3);
+    plate.holes.push(holeP);
+    const pl = new THREE.ExtrudeGeometry(plate, { depth: 0.028, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 3, curveSegments: 24 });
+    pl.translate(0, 0, -0.014); pl.rotateY(s * 0.55); pl.translate(s * 0.28, 0.28, 0.1); bone.push(pl);
+    bone.push(tubeR([V(s * 0.5, 0.0, 0.05), V(s * 0.3, 0.13, 0.2), V(s * 0.05, 0.2, 0.3)], 0.045));
+    bone.push(tubeR([V(s * 0.48, 0.08, -0.05), V(s * 0.45, 0.42, -0.02), V(s * 0.32, 0.48, 0.05), V(s * 0.06, 0.36, 0.27)], 0.05));
+    const cup = new THREE.TorusGeometry(0.15, 0.035, 8, 20); cup.rotateY(s * 1.15); cup.translate(s * 0.5, 0, 0.03); bone.push(cup);
+    for (let i = 0; i < 4; i++) { const f = new THREE.CircleGeometry(0.022, 10); f.translate(s * (0.1 - i * 0.012), -0.48 + i * 0.1, -0.315); dark.push(f); }
+  }
+  // oma sümüyü və büzdüm
+  const sac = extrudeShape([[-0.24, -0.6], [0.24, -0.6], [0.2, -0.38], [0.09, -0.12], [0, -0.04], [-0.09, -0.12], [-0.2, -0.38]], 0.09, -0.37, 0.015);
+  sac.rotateX(-0.25); bone.push(sac);
+  for (let i = 0; i < 3; i++) bone.push(ellipsoid(V(0, 0.0 + i * 0.05, -0.36 + i * 0.02), 0.035 - i * 0.008, 0.025, 0.025, 10));
+  const sym = new THREE.BoxGeometry(0.05, 0.12, 0.05); sym.translate(0, 0.28, 0.3); cart.push(sym);
+  return { pelvis: merge(bone), pelvisDark: merge(dark), pelvisCart: merge(cart) };
+}
+
+// ---------- KƏLLƏ. Vahid: S = iki yanaq arası en; x sağa, y aşağı, z irəli ----------
+const TOOTH_LIST_UP = [['inc', 0.063, 0.078], ['inc', 0.048, 0.068], ['can', 0.055, 0.08], ['pm', 0.05, 0.062], ['pm', 0.047, 0.058], ['mol', 0.072, 0.054], ['mol', 0.066, 0.05]];
+const TOOTH_LIST_LO = [['inc', 0.04, 0.065], ['inc', 0.043, 0.066], ['can', 0.051, 0.076], ['pm', 0.05, 0.06], ['pm', 0.05, 0.058], ['mol', 0.078, 0.052], ['mol', 0.07, 0.05]];
+function teethGeo(list, ax, az0, az1, gumY, dir) {
+  const arch = u => ({ x: ax * u, z: az0 - az1 * u * u });
+  const out = [];
+  for (const s of [-1, 1]) {
+    let u = 0;
+    for (const [type, w, h] of list) {
+      let L = 0, u2 = u;
+      while (L < w && u2 < 1.5) { const a = arch(s * u2), b = arch(s * (u2 + 0.002)); L += Math.hypot(b.x - a.x, b.z - a.z); u2 += 0.002; }
+      const um = s * (u + u2) / 2, c = arch(um);
+      const t = V(ax, 0, -2 * az1 * um).normalize();
+      let n = V(-t.z, 0, t.x); if (n.z < 0) n.negate();
+      const d = type === 'inc' ? 0.024 : type === 'can' ? 0.036 : type === 'pm' ? 0.046 : 0.062;
+      const g = type === 'can' ? new THREE.ConeGeometry(0.5, 2, 12, 2) : new THREE.CapsuleGeometry(0.5, 1, 4, 10);
+      if (type === 'can') g.rotateX(Math.PI);  // uc aşağı (+y)
+      const m = new THREE.Matrix4().makeBasis(t.clone().multiplyScalar(w * 0.92), V(0, dir * h / 2, 0), n.clone().multiplyScalar(d));
+      m.setPosition(c.x, gumY + dir * h / 2, c.z);
+      g.applyMatrix4(m);
+      out.push(g);
+      u = u2;
+    }
+  }
+  return merge(out);
+}
+const VAULT_C = V(0, -0.33, -0.04), VAULT_R = V(0.52, 0.6, 0.7);
+// Kəllə tək hamar səthdir: üç ellipsoidin (kəllə qapağı, üz, üst çənə) yumşaq birləşməsi,
+// sonra üzərində göz yuvaları, burun boşluğu, qaş qövsü, yanaqlar "yonulur".
+const SK_O = V(0, -0.05, 0.18);
+const SK_ELL = [[VAULT_C, VAULT_R], [V(0, 0.1, 0.33), V(0.49, 0.36, 0.33)], [V(0, 0.32, 0.47), V(0.27, 0.13, 0.2)]];
+function rayEll(O, d, C, R) {
+  const ox = (O.x - C.x) / R.x, oy = (O.y - C.y) / R.y, oz = (O.z - C.z) / R.z;
+  const dx = d.x / R.x, dy = d.y / R.y, dz = d.z / R.z;
+  const a = dx * dx + dy * dy + dz * dz, b = 2 * (ox * dx + oy * dy + oz * dz), c = ox * ox + oy * oy + oz * oz - 1;
+  return (-b + Math.sqrt(Math.max(0, b * b - 4 * a * c))) / (2 * a);
+}
+function buildSkull() {
+  const skull = sculpt(170, 128, (x, y, z) => {
+    const d = { x, y, z };
+    const ts = SK_ELL.map(([C, R]) => rayEll(SK_O, d, C, R));
+    const kk = 32, t = Math.log(ts.reduce((s, v) => s + Math.exp(kk * v), 0)) / kk;
+    let X = SK_O.x + x * t, Y = SK_O.y + y * t, Z = SK_O.z + z * t;
+    if (Y > 0.16 && Z < 0.25) Y = 0.16 + (Y - 0.16) * 0.35;                // kəllə əsası yastı
+    let ao = 1;
+    const tw = Math.exp(-(((Y - 0.0) / 0.2) ** 2 + ((Z - 0.12) / 0.25) ** 2));
+    X *= 1 - 0.07 * tw; ao *= 1 - 0.2 * tw;                                  // gicgah çökəkliyi
+    if (Z > 0.22) {
+      const fz = smooth(0.22, 0.42, Z);
+      for (const s of [-1, 1]) {                                             // göz yuvaları: yuvarlaq-kvadrat, dərin, kənarı kəskin
+        const dx = (X - s * 0.235) / 0.13, dy = (Y + 0.09 - 0.02 * s * (X - s * 0.235) / 0.13) / 0.115;
+        const rr = (Math.abs(dx) ** 3 + Math.abs(dy) ** 3) ** (1 / 3);
+        const inside = smooth(1.08, 0.82, rr);
+        Z -= 0.32 * inside * (1 - 0.35 * rr * rr) * fz;
+        ao *= 1 - 0.97 * smooth(1.02, 0.7, rr) * fz;
+        const rim = Math.exp(-(((rr - 1.12) / 0.16) ** 2)) * (dy < 0 ? 1 : 0.6);
+        Z += 0.03 * rim * fz; ao *= 1 + 0.08 * rim;                         // yuvanın qalın, işıqlı kənarı
+      }
+      {                                                                      // armud formalı burun boşluğu
+        const wN = 0.038 + 0.05 * smooth(0.08, 0.28, Y);
+        const dx = X / wN, dy = (Y - 0.215) / 0.105;
+        const rr = Math.sqrt(dx * dx + dy * dy);
+        Z -= 0.22 * smooth(1.1, 0.8, rr) * fz; ao *= 1 - 0.96 * smooth(1.0, 0.7, rr) * fz;
+      }
+      for (const s of [-1, 1]) {                                             // yanaq sümükləri
+        const dx = (X - s * 0.37) / 0.12, dy = (Y - 0.12) / 0.1;
+        const g = Math.exp(-(dx * dx + dy * dy));
+        X += s * 0.03 * g; Z += 0.02 * g;
+        const cf = Math.exp(-(((X - s * 0.2) / 0.09) ** 2 + ((Y - 0.33) / 0.07) ** 2));
+        Z -= 0.03 * cf * fz; ao *= 1 - 0.25 * cf * fz;                       // köpək dişi çuxuru
+      }
+      const bg = Math.exp(-(((Y + 0.24) / 0.055) ** 2)) * Math.exp(-((X / 0.42) ** 4));
+      Z += 0.035 * bg * fz;                                                  // qaş qövsü
+      const ns = Math.exp(-((X / 0.032) ** 2)) * smooth(-0.2, -0.1, Y) * (1 - smooth(0.03, 0.09, Y));
+      Z += 0.04 * ns * fz;                                                   // burun sümükləri
+      ao *= 1 - 0.15 * smooth(0.36, 0.46, Y);                                // dişlərin üstü bir az tünd
+    }
+    return [X, Y, Z, ao];
+  });
+  const extra = [];
+  for (const s of [-1, 1]) {
+    extra.push(sweep([V(s * 0.42, 0.13, 0.34), V(s * 0.52, 0.1, 0.14), V(s * 0.49, 0.08, -0.04)], { w: () => 0.02, h: () => 0.036, seg: 16 }));
+    extra.push(ellipsoid(V(s * 0.41, 0.2, -0.12), 0.04, 0.055, 0.045, 12));  // məməyəbənzər çıxıntı
+  }
+  const skullBone = merge([skull, ...extra]);
+  const upperTeeth = teethGeo(TOOTH_LIST_UP, 0.21, 0.68, 0.3, 0.43, 1);
+  // alt çənə (real nisbətlərlə: bucaqlar arası en ≈ 0.75 S, çənə ucu ≈ 0.77 S)
+  const jaw = [];
+  jaw.push(sweep([V(-0.37, 0.55, 0.02), V(-0.3, 0.62, 0.27), V(-0.16, 0.68, 0.5), V(0, 0.695, 0.6), V(0.16, 0.68, 0.5), V(0.3, 0.62, 0.27), V(0.37, 0.55, 0.02)],
+    { w: () => 0.032, h: t => 0.07 + 0.018 * Math.sin(Math.PI * t), seg: 40, radial: 12 }));
+  // şaxə: yandan real profil (oynaq başı, çökəklik, tac çıxıntısı, bucaq) — bütöv lövhə
+  const RAMUS = [[-0.08, 0.05], [-0.04, 0.0], [0.02, 0.02], [0.04, 0.08], [0.08, 0.16], [0.115, 0.11], [0.14, 0.07], [0.165, 0.12],
+                 [0.17, 0.3], [0.21, 0.5], [0.12, 0.6], [0.0, 0.63], [-0.06, 0.59], [-0.085, 0.45], [-0.07, 0.2]];
+  for (const s of [-1, 1]) {
+    const sh = new THREE.Shape(RAMUS.map(([zz, yy]) => new THREE.Vector2(zz, yy)));
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.03, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2, curveSegments: 8 });
+    g.translate(0, 0, -0.015); g.rotateY(-Math.PI / 2); g.rotateZ(s * 0.04);
+    g.translate(s * 0.385, 0, -0.04);
+    jaw.push(g);
+    jaw.push(ellipsoid(V(s * 0.39, 0.03, -0.1), 0.05, 0.03, 0.035, 12));     // oynaq başı
+  }
+  jaw.push(ellipsoid(V(0, 0.75, 0.6), 0.075, 0.04, 0.035, 14));             // çənə çıxıntısı
+  const jawBone = merge(jaw);
+  const lowerTeeth = teethGeo(TOOTH_LIST_LO, 0.19, 0.645, 0.29, 0.6, -1);
+  // "BOŞDUR" — alnın səthinə yapışan əyri lövhə
+  const brain = (() => {
+    const d0 = V(0, -0.5, 0.86).normalize(), right = V(1, 0, 0), up = V(0, -0.86, -0.5).normalize();
+    const nu = 16, nv = 6, pos = [], uv = [], idx = [];
+    for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+      const u = i / nu - 0.5, v = j / nv - 0.5;
+      const d = d0.clone().addScaledVector(right, u * 0.95).addScaledVector(up, v * 0.38).normalize();
+      const t = 1 / Math.sqrt((d.x / VAULT_R.x) ** 2 + (d.y / VAULT_R.y) ** 2 + (d.z / VAULT_R.z) ** 2);
+      const p = VAULT_C.clone().addScaledVector(d, t * 1.015);
+      pos.push(p.x, p.y, p.z); uv.push(i / nu, j / nv);
+    }
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const p = i * (nv + 1) + j; idx.push(p, p + nv + 1, p + 1, p + 1, p + nv + 1, p + nv + 2); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    return g;
+  })();
+  return { skullBone, upperTeeth, jawBone, lowerTeeth, brain };
+}
+const JAW_HINGE = V(0, 0.05, -0.03);
+
+function buildOrgans() {
+  const heart = prep(sculpt(32, 24, (x, y, z) => {
+    const taper = 1 - 0.45 * smooth(-0.2, 1, y);                             // aşağıda sivrilir
+    return [x * 0.1 * taper, y * 0.12, z * 0.075 * taper, 1];
+  }));
+  const lungs = merge([ellipsoid(V(-0.17, 0.27, 0), 0.14, 0.24, 0.12, 20), ellipsoid(V(0.17, 0.27, 0), 0.14, 0.24, 0.12, 20)]);
+  return { heart, lungs };
+}
+
+const GEO = buildLibrary();
+
+// ============================================================
+//                 RİQLƏR: sümük meshləri + yerləşdirmə
+// ============================================================
+const _A = V(0, 0, 0), _B = V(0, 0, 0), _X = V(0, 0, 0), _Y = V(0, 0, 0), _Z = V(0, 0, 0), _M = new THREE.Matrix4();
+const wv = (p, out) => out.set(p.x, -p.y, -p.z);   // ekran px (y aşağı, z uzaq) → three dünyası
+function basisFrom(axis, ref) {
+  wv(axis, _Y).normalize(); wv(ref, _X); _X.addScaledVector(_Y, -_X.dot(_Y));
+  if (_X.lengthSq() < 1e-8) { _X.set(1, 0, 0).addScaledVector(_Y, -_Y.x); if (_X.lengthSq() < 1e-8) _X.set(0, 0, 1); }
+  _X.normalize(); _Z.crossVectors(_X, _Y);
+}
+// uzun sümük: A → B, qalınlıq k (px/sm), ref — kondillərin istiqaməti
+function place(mesh, A, B, k, ref, L0) {
+  if (!A || !B || !(k > 0)) { mesh.visible = false; return; }
+  const d = sub3(B, A), len = len3(d);
+  if (len < 0.5) { mesh.visible = false; return; }
+  basisFrom(d, ref);
+  _M.makeBasis(_X.multiplyScalar(k), _Y.multiplyScalar(len / L0), _Z.multiplyScalar(k)).setPosition(wv(A, _A));
+  mesh.matrix.copy(_M); mesh.matrixWorldNeedsUpdate = true; mesh.visible = true;
+}
+function placeBlob(mesh, C, axis, ref, rx, ry, rz) {
+  if (!C) { mesh.visible = false; return; }
+  basisFrom(axis, ref);
+  _M.makeBasis(_X.multiplyScalar(rx), _Y.multiplyScalar(ry), _Z.multiplyScalar(rz)).setPosition(wv(C, _A));
+  mesh.matrix.copy(_M); mesh.matrixWorldNeedsUpdate = true; mesh.visible = true;
+}
+// qrupu 3D çərçivəyə qoy (lokal x sağa, y aşağı, z irəli)
+function setFrame(g, F, sx, sy = sx, sz = sx) {
+  _M.set(F.x.x * sx, F.y.x * sy, F.f.x * sz, F.o.x,
+        -F.x.y * sx, -F.y.y * sy, -F.f.y * sz, -F.o.y,
+        -F.x.z * sx, -F.y.z * sy, -F.f.z * sz, -F.o.z,
+         0, 0, 0, 1);
+  g.matrix.copy(_M); g.matrixWorldNeedsUpdate = true; g.visible = true;
+}
+
+let STYLE = 'real';
+class RigBase {
+  constructor() {
+    this.root = new THREE.Group(); scene.add(this.root);
+    this.mats = makeMats(); this.meshes = []; this.world = []; this.groups = [];
+    this.style = 'real'; this.lastUsed = 0;
+  }
+  group(parent = this.root) { const g = new THREE.Group(); g.matrixAutoUpdate = false; parent.add(g); this.groups.push(g); return g; }
+  add(parent, geo, role) {
+    const m = new THREE.Mesh(geo, this.mats[this.style][role]);
+    m.userData.role = role; m.castShadow = m.receiveShadow = role === 'bone' || role === 'tooth';
+    m.frustumCulled = false;
+    parent.add(m); this.meshes.push(m); return m;
+  }
+  addWorld(geo, role = 'bone') { const m = this.add(this.root, geo, role); m.matrixAutoUpdate = false; this.world.push(m); return m; }
+  hideAll() { for (const m of this.world) m.visible = false; for (const g of this.groups) g.visible = false; }
+  setStyle(s) { if (s === this.style) return; this.style = s; for (const m of this.meshes) m.material = this.mats[s][m.userData.role]; }
+  setAlpha(a) {
+    for (const m of Object.values(this.mats[this.style])) {
+      if (m.userData.xray) m.uniforms.uOpacity.value = a;
+      else { m.opacity = m.userData.base * a; m.transparent = m.userData.baseT || a < 0.99; }
+    }
+  }
+  setGlow(g) { for (const m of Object.values(this.mats.xray)) if (m.userData.xray) m.uniforms.uStrength.value = m.userData.base * (0.35 + 1.3 * g); }
+}
+
+class HandRig {
+  constructor(base) {
+    this.carp = Array.from({ length: 8 }, () => base.addWorld(GEO.ball));
+    this.mc = Array.from({ length: 5 }, () => base.addWorld(GEO.metacarpal));
+    this.ph = Array.from({ length: 14 }, (_, i) => base.addWorld(i < 4 ? GEO.ph1 : i < 8 ? GEO.ph2 : i < 12 ? GEO.ph3 : i === 12 ? GEO.ph1 : GEO.ph3));
+  }
+  hide() { for (const m of [...this.carp, ...this.mc, ...this.ph]) m.visible = false; }
+  // p — 21 nöqtə (ekran px + dərinlik)
+  update(p) {
+    const k = len3(sub3(p[9], p[0])) / 8.8;
+    const palm = norm3(sub3(p[5], p[17]));
+    const axis = norm3(sub3(p[9], p[0]));
+    const bases = [p[1], p[5], p[9], p[13], p[17]];
+    for (let i = 0; i < 4; i++) {
+      const m = lerp3(bases[i], bases[i + 1], 0.5);
+      placeBlob(this.carp[i * 2], lerp3(p[0], m, 0.1), axis, palm, k * 0.95, k * 0.8, k * 0.8);
+      placeBlob(this.carp[i * 2 + 1], lerp3(p[0], m, 0.26), axis, palm, k * 0.9, k * 0.85, k * 0.8);
+    }
+    const F = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
+    F.forEach((f, i) => {
+      place(this.mc[i], lerp3(p[0], p[f[0]], 0.3), p[f[0]], k, palm, BL.metacarpal);
+      place(this.ph[i], p[f[0]], p[f[1]], k, palm, BL.ph1);
+      place(this.ph[4 + i], p[f[1]], p[f[2]], k, palm, BL.ph2);
+      place(this.ph[8 + i], p[f[2]], lerp3(p[f[2]], p[f[3]], 0.88), k, palm, BL.ph3);
+    });
+    place(this.mc[4], lerp3(p[0], p[1], 0.4), p[2], k * 1.1, palm, BL.metacarpal);
+    place(this.ph[12], p[2], p[3], k * 1.1, palm, BL.ph1);
+    place(this.ph[13], p[3], lerp3(p[3], p[4], 0.88), k * 1.1, palm, BL.ph3);
+  }
+}
+
+class SkullRig {
+  constructor(base) {
+    this.g = base.group();
+    base.add(this.g, GEO.skullBone, 'bone');
+    base.add(this.g, GEO.upperTeeth, 'tooth');
+    this.brain = base.add(this.g, GEO.brain, 'text');
+    this.pivot = new THREE.Group(); this.pivot.position.copy(JAW_HINGE); this.g.add(this.pivot);
+    const inner = new THREE.Group(); inner.position.copy(JAW_HINGE).negate(); this.pivot.add(inner);
+    base.add(inner, GEO.jawBone, 'bone');
+    base.add(inner, GEO.lowerTeeth, 'tooth');
+  }
+  update(F, now) {
+    setFrame(this.g, F, F.s);
+    this.pivot.rotation.x = -(F.open || 0);
+    this.brain.visible = brainEl.checked;
+  }
+}
+
+const ARMS = [[11, 13, 15, 17, 19, 21], [12, 14, 16, 18, 20, 22]];
+const LEGS = [[23, 25, 27, 29, 31], [24, 26, 28, 30, 32]];
+class PersonRig extends RigBase {
+  constructor() {
+    super();
+    this.torso = this.group(); this.pelvis = this.group();
+    this.add(this.torso, GEO.ribcage, 'bone'); this.add(this.torso, GEO.ribcart, 'cart');
+    this.heart = this.add(this.torso, GEO.heart, 'heart'); this.lungs = this.add(this.torso, GEO.lungs, 'lung');
+    this.add(this.pelvis, GEO.pelvis, 'bone'); this.add(this.pelvis, GEO.pelvisDark, 'dark'); this.add(this.pelvis, GEO.pelvisCart, 'cart');
+    this.skull = new SkullRig(this);
+    const W_ = (geo, role) => this.addWorld(geo, role);
+    this.arm = [0, 1].map(() => ({ head: W_(GEO.ball), hum: W_(GEO.humerus), rad: W_(GEO.radius), uln: W_(GEO.ulna) }));
+    this.leg = [0, 1].map(() => ({
+      head: W_(GEO.ball), neck: W_(GEO.femNeck), troch: W_(GEO.ball), fem: W_(GEO.femur), pat: W_(GEO.ball),
+      tib: W_(GEO.tibia), fib: W_(GEO.fibula), mall: W_(GEO.ball),
+      talus: W_(GEO.ball), calc: W_(GEO.ball), nav: W_(GEO.ball), cune: [0, 1, 2].map(() => W_(GEO.ball)),
+      meta: [0, 1, 2, 3, 4].map(() => W_(GEO.metatarsal)), t1: [0, 1, 2, 3, 4].map(() => W_(GEO.toe1)), t2: [0, 1, 2, 3, 4].map(() => W_(GEO.toe2)),
+    }));
+    this.neck = Array.from({ length: 7 }, () => W_(GEO.vert));
+    this.rough = [new HandRig(this), new HandRig(this)];
+  }
+}
+class FaceRig extends RigBase { constructor() { super(); this.skull = new SkullRig(this); } }
+class HandOnlyRig extends RigBase { constructor() { super(); this.hand = new HandRig(this); } }
+
+// izləmə id-si → riq (adam, üz, əl üçün ayrı hovuzlar)
+const pools = { person: new Map(), face: new Map(), hand: new Map() };
+function getRig(kind, id, Ctor) {
+  let r = pools[kind].get(id);
+  if (!r) {
+    // istifadə olunmayan köhnə riqi yenidən götür
+    for (const [k, v] of pools[kind]) if (!v.root.visible) { pools[kind].delete(k); r = v; break; }
+    if (!r) r = new Ctor();
+    pools[kind].set(id, r);
+  }
+  r.root.visible = true; r.hideAll(); r.setStyle(STYLE); r.setGlow(glowEl.value / 100);
+  r.used = true;
+  return r;
+}
+
+// ============================================================
+//            İZLƏMƏ (2D versiyadan, sınaqdan keçmiş)
+// ============================================================
+const MODELS = 'https://storage.googleapis.com/mediapipe-models/';
+let fileset = null, handLm = null, poseLm = null, faceLm = null, segLm = null, segLoading = false;
+let lastVideoTime = -1, busy = false, frameNo = 0;
+let hands = [], poses = [], faces = [];
+let fps = 0, fpsFrames = 0, fpsT = 0, detFps = 0, detFrames = 0;
+
+// Modeli videokartda (GPU) işə salmağa çalış; alınmasa (bəzi telefonlarda, xüsusən iPhone-da) prosessorda (CPU) işlət
+let useCPU = false;
+async function createTask(Ctor, path, opts) {
+  if (!useCPU) {
+    try { return await Ctor.createFromOptions(fileset, Object.assign({ baseOptions: { modelAssetPath: path, delegate: 'GPU' } }, opts)); }
+    catch (e) { console.warn('GPU alınmadı, CPU ilə davam:', e); useCPU = true; }
+  }
+  return Ctor.createFromOptions(fileset, Object.assign({ baseOptions: { modelAssetPath: path, delegate: 'CPU' } }, opts));
+}
+function createPose() {
+  const q = qualityEl.value;
+  return createTask(MP.PoseLandmarker, `${MODELS}pose_landmarker/${q}/float16/1/${q}.task`, {
+    runningMode: 'VIDEO', numPoses: maxPeople(),
+    minPoseDetectionConfidence: 0.6, minPosePresenceConfidence: 0.6, minTrackingConfidence: 0.65,
+  });
+}
+// Kamera: telefonda kiçik ölçü (sürət üçün); telefonun ön kamerası şaquli görüntü verə bilər — videoRect bunu nəzərə alır
+async function openCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+    throw new Error('Bu brauzer kameraya icazə vermir. Səhifə https:// ilə başlayan saytda açılmalıdır (telefonda fayl kimi açanda kamera işləmir).');
+  const ideal = IS_MOBILE ? { width: { ideal: 640 }, height: { ideal: 480 } } : { width: { ideal: 1280 }, height: { ideal: 720 } };
+  try { return await navigator.mediaDevices.getUserMedia({ video: Object.assign({ facingMode: 'user' }, ideal), audio: false }); }
+  catch (e) {
+    if (e && e.name === 'NotAllowedError') throw e;
+    return navigator.mediaDevices.getUserMedia({ video: true, audio: false });   // sadə istək ilə yenidən
+  }
+}
+async function start() {
+  startBtn.disabled = true; startBtn.textContent = 'Yüklənir…';
+  try {
+    MP = await import(MP_URL);
+    const stream = await openCamera();
+    video.srcObject = stream; await video.play();
+    statusEl.textContent = 'Modellər yüklənir…';
+    startBtn.textContent = 'Modellər yüklənir…';
+    fileset = await MP.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    // ardıcıl yüklə: telefonun yaddaşı az olanda üçü birdən yüklənəndə çökə bilir
+    handLm = await createTask(MP.HandLandmarker, MODELS + 'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', {
+      runningMode: 'VIDEO', numHands: maxPeople() * 2,
+      minHandDetectionConfidence: 0.65, minHandPresenceConfidence: 0.65, minTrackingConfidence: 0.6,
+    });
+    poseLm = await createPose();
+    faceLm = await createTask(MP.FaceLandmarker, MODELS + 'face_landmarker/face_landmarker/float16/1/face_landmarker.task', {
+      runningMode: 'VIDEO', numFaces: maxPeople(),
+      minFaceDetectionConfidence: 0.6, minFacePresenceConfidence: 0.6, minTrackingConfidence: 0.6,
+    });
+    $('start').style.display = 'none';
+    if (invisEl.checked) loadSegmenter();
+  } catch (e) {
+    console.error(e);
+    errEl.textContent = (e && e.name === 'NotAllowedError')
+      ? 'Kameraya icazə verilmədi. Ünvan sətrindəki kamera ikonuna basıb icazə ver və səhifəni yenilə.'
+      : 'Xəta: ' + (e && e.message ? e.message : e) + ' (İnternet bağlantısını yoxla — modellər ilk dəfə internetdən yüklənir.)';
+    startBtn.disabled = false; startBtn.textContent = 'Yenidən cəhd et';
+  }
+}
+startBtn.addEventListener('click', start);
+
+async function loadSegmenter() {
+  if (segLm || segLoading || !fileset) return;
+  segLoading = true;
+  try {
+    segLm = await createTask(MP.ImageSegmenter, MODELS + 'image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.task', {
+      runningMode: 'VIDEO', outputCategoryMask: false, outputConfidenceMasks: true,
+    });
+  } catch (e) { console.error(e); invisEl.checked = false; }
+  segLoading = false;
+}
+invisEl.addEventListener('change', () => { if (invisEl.checked) loadSegmenter(); });
+peopleEl.addEventListener('change', async () => {
+  if (!poseLm) return;
+  busy = true;
+  try {
+    const n = maxPeople();
+    await Promise.all([poseLm.setOptions({ numPoses: n }), handLm.setOptions({ numHands: n * 2 }), faceLm.setOptions({ numFaces: n })]);
+  } catch (e) { console.error(e); }
+  busy = false;
+});
+qualityEl.addEventListener('change', async () => {
+  if (!poseLm) return;
+  busy = true;
+  const old = poseLm;
+  try { poseLm = await createPose(); old.close(); } catch (e) { console.error(e); poseLm = old; }
+  busy = false;
+});
+
+const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+function nms(list, centerFn, sizeFn, scoreFn, k) {
+  const sorted = list.map(l => ({ l, c: centerFn(l), s: sizeFn(l), q: scoreFn(l) })).sort((a, b) => b.q - a.q);
+  const keep = [];
+  for (const o of sorted) if (!keep.some(k2 => d2(k2.c, o.c) < k * Math.max(k2.s, o.s))) keep.push(o);
+  return keep.map(o => o.l);
+}
+const vsum = (l, ids) => ids.reduce((s, i) => s + (l[i].visibility ?? 1), 0) / ids.length;
+
+function detect() {
+  if (!handLm || busy || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  frameNo++; detFrames++;
+  const t = performance.now();
+  const rawPoses = poseLm.detectForVideo(video, t).landmarks || [];
+  const rawHands = handLm.detectForVideo(video, t).landmarks || [];
+  // telefonda üz hər 2-ci kadrda (sürət üçün)
+  const doFace = !IS_MOBILE || frameNo % 2 === 0 || !faces.length;
+  const rawFaces = doFace ? (faceLm.detectForVideo(video, t).faceLandmarks || []).map(f => FACE_IDS.map(i => f[i])) : null;
+  processDetections(rawPoses, rawHands, rawFaces, t / 1000);
+  if (segLm && invisEl.checked && frameNo % 2 === 1) {
+    segLm.segmentForVideo(video, t, res => {
+      const m = res.confidenceMasks && res.confidenceMasks[0];
+      if (m) updateMask(m.getAsFloat32Array(), m.width, m.height);
+    });
+  }
+}
+
+// Xam aşkarlamaları süz, izlə, hamarla (kamera ilə də, test ilə də eyni yol)
+function processDetections(rawPoses, rawHands, rawFaces, ts) {
+  // adamlar: çiyinlər və burun aydın görünməlidir; eyni adamın ikinci nüsxəsi atılır
+  let P = rawPoses.filter(l => vsum(l, [0, 11, 12]) > 0.55 && Math.abs(l[11].x - l[12].x) > 0.02);
+  P = nms(P, l => mean(l, [0, 11, 12]), l => Math.abs(l[11].x - l[12].x), l => vsum(l, [0, 11, 12, 13, 14]), 0.6);
+  poses = poseTracker.update(P, ts);
+  // adamın biləyinin / burnunun yanında tapılan əl və üz dərhal etibarlıdır (gözləmədən göstərilir)
+  const wrists = [], noses = [];
+  for (const p of poses) {
+    const sw = d2(p.lms[11], p.lms[12]);
+    wrists.push({ a: p.lms[15], sw }, { a: p.lms[16], sw });
+    noses.push({ a: p.lms[0], sw });
+  }
+  let Hd = rawHands.filter(l => { const s = d2(l[0], l[9]); return s > 0.012 && s < 0.5; });
+  Hd = nms(Hd, l => l[0], l => d2(l[0], l[9]), l => d2(l[0], l[9]), 0.5);
+  hands = handTracker.update(Hd, ts, l => wrists.some(w => d2(w.a, l[0]) < Math.max(0.6 * w.sw, 0.05)));
+  if (rawFaces) {
+    const Fc = rawFaces.filter(f => d2(f[F_CHEEK1], f[F_CHEEK2]) > 0.02);
+    faces = faceTracker.update(Fc, ts, f => noses.some(n => d2(n.a, f[F_BRIDGE]) < Math.max(0.5 * n.sw, 0.05)));
+  }
+}
+
+// ---------- One Euro filtri + ölü zona ----------
+class OneEuro {
+  constructor(cap = 0.025) { this.cap = cap; this.reset(); }
+  reset() { this.x = null; this.dx = 0; this.t = 0; this.out = null; this.p1 = null; this.p2 = null; this.nz = 0; }
+  filter(v, t, minCutoff, beta, eps) {
+    // Bu nöqtənin öz "səs-küyü": xam siqnalın ikinci fərqi hamar hərəkətdə ~0-dır, titrəmədə isə böyükdür.
+    // Yalnız yavaş/hərəkətsiz olanda ölçülür ki, sürətli hərəkət "səs-küy" sayılmasın.
+    if (this.p1 !== null && this.p2 !== null && Math.abs(this.dx) < 0.25) {
+      const d2 = Math.abs(v - 2 * this.p1 + this.p2);
+      this.nz += (Math.min(d2, 0.05) / 1.95 - this.nz) * 0.06;
+    }
+    this.p2 = this.p1; this.p1 = v;
+    if (this.x === null) { this.x = v; this.t = t; this.out = v; return v; }
+    const dt = Math.max(1e-3, t - this.t); this.t = t;
+    const alpha = c => 1 / (1 + 1 / (2 * Math.PI * c * dt));
+    this.dx += alpha(1.0) * ((v - this.x) / dt - this.dx);
+    this.x += alpha(minCutoff + beta * Math.abs(this.dx)) * (v - this.x);
+    // ağıllı ölü zona: səs-küylü nöqtə üçün böyük, dəqiq nöqtə üçün kiçik; sürətli hərəkətdə kiçilir (gecikmə olmasın)
+    const e = Math.min(this.cap, Math.max(eps, 2.3 * this.nz)) / (1 + Math.abs(this.dx) / 0.2);
+    const d = this.x - this.out;
+    if (Math.abs(d) > e) this.out += d - Math.sign(d) * e;
+    return this.out;
+  }
+}
+function filterParams() {
+  const s = stableEl.value / 100;
+  return { minCutoff: 1.6 * Math.pow(0.06, s), beta: 9, eps: 0.0006 + 0.0042 * s };
+}
+
+// Hər adamı / əli / üzü kadrdan kadra izləyir:
+//  • uyğunlaşdırma obyektin ölçüsünə və sürətinə görədir — sürətli hərəkətdə iz itmir (kəllə donmur)
+//  • yeni tapılan şey təsdiqlənənə qədər göstərilmir, AMMA adamın yanında tapılan əl/üz dərhal göstərilir
+//  • qayıdan şey köhnə yerindən sürüşmür, dərhal yeni yerdə görünür
+//  • görünməz olub yenidən görünən hər nöqtə (məs. kadra qayıdan bilək) də dərhal yerinə keçir
+class Tracker {
+  constructor(n, centerFn, sizeFn, o = {}) {
+    // resp — reaksiya sürəti (dəqiq model üçün böyük), epsK — ölü zonanın ölçüsü
+    Object.assign(this, { n, centerFn, sizeFn, sizeK: 1.2, reacq: 0.25, hold: 0.4, confirm: 3, zSoft: 0.35, resp: 1, epsK: 1 }, o);
+    this.tracks = []; this.nextId = 1;
+  }
+  newTrack() {
+    // dərinlik (z) üçün ölü zona kiçik saxlanır — yoxsa çiyinlərin dərinliyi "ilişib-sıçrayar" və gövdə yırğalanar
+    const tr = { id: this.nextId++, f: Array.from({ length: this.n }, () => [new OneEuro(), new OneEuro(), new OneEuro(0.005)]),
+                 on: new Array(this.n).fill(false), fade: 0, hits: 0, confirmed: false, last: -1, state: {}, vel: { x: 0, y: 0 } };
+    this.tracks.push(tr);
+    return tr;
+  }
+  update(dets, t, trust = null) {
+    const fp = filterParams();
+    const minCutoff = fp.minCutoff * this.resp, beta = fp.beta * Math.sqrt(this.resp), eps = fp.eps * this.epsK;
+    const C = dets.map(d => this.centerFn(d)), S = dets.map(d => this.sizeFn(d));
+    const pairs = [];
+    dets.forEach((d, i) => this.tracks.forEach(tr => {
+      const dt = Math.min(0.2, t - tr.last);
+      const pred = { x: tr.rawC.x + tr.vel.x * dt, y: tr.rawC.y + tr.vel.y * dt };   // gözlənilən yer
+      const dd = d2(pred, C[i]);
+      if (dd < Math.max(this.reacq, this.sizeK * S[i])) pairs.push([dd / Math.max(S[i], 0.01) + (tr.confirmed ? 0 : 0.5), i, tr, dd / Math.max(S[i], 0.01)]);
+    }));
+    pairs.sort((a, b) => a[0] - b[0]);
+    const usedD = new Set(), usedT = new Set(), assign = [];
+    for (const [, i, tr, rel] of pairs) {
+      if (usedD.has(i) || usedT.has(tr)) continue;
+      usedD.add(i); usedT.add(tr); assign.push([i, tr, rel]);
+    }
+    dets.forEach((d, i) => { if (!usedD.has(i)) { const tr = this.newTrack(); usedT.add(tr); assign.push([i, tr, 0]); } });
+    for (const [i, tr, rel] of assign) {
+      const gap = t - tr.last;
+      if (tr.last >= 0 && (gap > 0.12 || rel > 0.6)) {               // itib qayıdıb və ya böyük sıçrayış — sürüşmə olmasın
+        for (const a of tr.f) for (const f of a) f.reset();
+        if (gap > 0.12) tr.state = { revived: true };
+      }
+      if (tr.last >= 0 && gap > 0 && gap < 0.3) {
+        const vx = (C[i].x - tr.rawC.x) / gap, vy = (C[i].y - tr.rawC.y) / gap;
+        tr.vel = { x: tr.vel.x * 0.5 + vx * 0.5, y: tr.vel.y * 0.5 + vy * 0.5 };
+      } else tr.vel = { x: 0, y: 0 };
+      tr.rawC = C[i];
+      tr.last = t; tr.hits++;
+      if (!tr.confirmed && (tr.hits >= this.confirm || (trust && trust(dets[i])))) { tr.confirmed = true; tr.fade = Math.max(tr.fade, 0.75); }
+      tr.lms = dets[i].map((l, k) => {
+        const v = l.visibility, was = tr.on[k];
+        const [on, off] = this.thr ? this.thr(k) : [0.55, 0.3];
+        if (v === undefined) tr.on[k] = true;
+        else if (v > on) tr.on[k] = true;
+        else if (v < off) tr.on[k] = false;
+        if (tr.on[k] && !was) for (const f of tr.f[k]) f.reset();   // yenidən görünən nöqtə dərhal yerində
+        // kamera nöqtəni nə qədər pis görürsə, o qədər güclü hamarla
+        const q = v === undefined ? 1 : clamp(v, 0.25, 1), mc = minCutoff * q * q;
+        return { x: tr.f[k][0].filter(l.x, t, mc, beta, eps),
+                 y: tr.f[k][1].filter(l.y, t, mc, beta, eps),
+                 z: tr.f[k][2].filter(l.z || 0, t, mc * this.zSoft, beta * this.zSoft, eps * (this.zSoft < 1 ? 1.5 : 1)),
+                 visibility: tr.on[k] ? 1 : 0 };
+      });
+      tr.center = this.centerFn(tr.lms);
+    }
+    this.tracks = this.tracks.filter(tr => usedT.has(tr) || (tr.confirmed && t - tr.last < this.hold));
+    for (const tr of this.tracks) {
+      const seen = tr.last === t;
+      tr.fade += ((seen && tr.confirmed ? 1 : 0) - tr.fade) * (seen ? 0.6 : 0.35);
+    }
+    return this.tracks.filter(tr => tr.confirmed && tr.fade > 0.03)
+      .map(tr => ({ lms: tr.lms, alpha: Math.min(1, tr.fade * 1.2), state: tr.state, id: tr.id, live: tr.last === t }));
+  }
+}
+const mean = (l, ids) => { let x = 0, y = 0; for (const i of ids) { x += l[i].x; y += l[i].y; } return { x: x / ids.length, y: y / ids.length }; };
+// aşağı bədən (ombalar, dizlər, ayaqlar) oturanda çox vaxt görünmür və kamera onu "təxmin edir" —
+// yalnız aydın görünəndə çəkilir
+const poseTracker = new Tracker(33, l => mean(l, [0, 11, 12]), l => Math.abs(l[11].x - l[12].x),
+  { sizeK: 0.9, reacq: 0.2, confirm: 3, hold: 0.5, zSoft: 0.6, thr: k => (k >= 23 ? [0.75, 0.5] : [0.55, 0.3]) });
+const handTracker = new Tracker(21, l => mean(l, [0, 9]), l => d2(l[0], l[9]), { sizeK: 2.5, reacq: 0.12, confirm: 3, hold: 0.25, zSoft: 1, resp: 2 });
+// üz modeli çox dəqiqdir: yüngül hamarlanır ki, kəllə başla eyni anda dönsün (titrəməni kəllənin öz ölü zonası saxlayır)
+const faceTracker = new Tracker(FACE_IDS.length, l => mean(l, [F_CHEEK1, F_CHEEK2]), l => d2(l[F_CHEEK1], l[F_CHEEK2]), { sizeK: 1.5, reacq: 0.15, confirm: 2, hold: 0.15, zSoft: 1, resp: 10, epsK: 0.12 });
+
+// ---------- həndəsə köməkçiləri (ekran px + dərinlik) ----------
+function videoRect() {
+  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
+  const s = Math.max(W / vw, H / vh);
+  return { x: (W - vw * s) / 2, y: (H - vh * s) / 2, w: vw * s, h: vh * s };
+}
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const toScreen = (lm, r) => ({ x: r.x + (1 - lm.x) * r.w, y: r.y + lm.y * r.h });
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const v3 = (x, y, z) => ({ x, y, z });
+const sub3 = (a, b) => v3(a.x - b.x, a.y - b.y, a.z - b.z);
+const add3 = (a, b, k = 1) => v3(a.x + b.x * k, a.y + b.y * k, a.z + b.z * k);
+const mul3 = (a, k) => v3(a.x * k, a.y * k, a.z * k);
+const dot3 = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+const cross3 = (a, b) => v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+const len3 = a => Math.hypot(a.x, a.y, a.z);
+const norm3 = a => mul3(a, 1 / (len3(a) || 1));
+const lerp3 = (a, b, t) => add3(a, sub3(b, a), t);
+const to3 = (lm, r) => v3(r.x + (1 - lm.x) * r.w, r.y + lm.y * r.h, (lm.z || 0) * r.w);
+const perpTo = (v, axis) => norm3(sub3(v, mul3(axis, dot3(v, axis))));
+function vis(l) { return l && l.visibility > 0.5; }
+
+function makeFrame(o, xDir, yHint, s, frontRef) {
+  const x = norm3(xDir);
+  const y = norm3(sub3(yHint, mul3(x, dot3(yHint, x))));
+  let f = cross3(y, x);
+  if (frontRef ? dot3(f, frontRef) < 0 : f.z > 0) f = mul3(f, -1);
+  return buildFrame(o, x, y, f, s);
+}
+function buildFrame(o, x, y, f, s) {
+  const F = { o, x, y, f, s };
+  F.d = (a, b, c) => v3(x.x * a + y.x * b + f.x * c, x.y * a + y.y * b + f.y * c, x.z * a + y.z * b + f.z * c);
+  F.p = (a, b, c = 0) => add3(o, F.d(a, b, c), s);
+  return F;
+}
+function steadyFrame(F, st, key, dead = 0.014) {
+  const p = st[key];
+  if (p) {
+    // ölü zona: ~0.8°-dən kiçik fırlanma və ~1.2%-dən kiçik ölçü dəyişikliyi = titrəmə → tam yox sayılır
+    const ang = Math.acos(clamp(dot3(F.x, p.x), -1, 1)) + Math.acos(clamp(dot3(F.y, p.y), -1, 1));
+    const a = ang < dead ? 0 : clamp((ang - dead) * 9, 0.3, 0.92);
+    const x = norm3(lerp3(p.x, F.x, a));
+    let y = lerp3(p.y, F.y, a); y = norm3(sub3(y, mul3(x, dot3(y, x))));
+    let f = cross3(y, x); if (dot3(f, F.f) < 0) f = mul3(f, -1);
+    const ds = Math.abs(F.s - p.s) / p.s;
+    const s = ds < 0.012 ? p.s : p.s + (F.s - p.s) * clamp((ds - 0.012) * 6, 0.1, 0.7);
+    F = buildFrame(F.o, x, y, f, s);
+  }
+  st[key] = { x: F.x, y: F.y, s: F.s };
+  return F;
+}
+const withZ = (F, z) => Object.assign(buildFrame(v3(F.o.x, F.o.y, z), F.x, F.y, F.f, F.s), { open: F.open, bridge: F.bridge });
+
+// üzdən baş çərçivəsi
+function headFrame(fl, r, st) {
+  const q = i => to3(fl[i], r);
+  let a = q(F_CHEEK1), b = q(F_CHEEK2);
+  if (a.x > b.x) [a, b] = [b, a];
+  const S2 = dist(a, b);
+  const S = clamp(len3(sub3(b, a)), S2, S2 * 2.5);
+  if (S < 12) return null;
+  const o = lerp3(a, b, 0.5);
+  const F = steadyFrame(makeFrame(o, sub3(b, a), sub3(q(F_CHIN), q(F_TOP)), S, sub3(q(F_NOSE), o)), st, 'head');
+  const openRaw = clamp((dist(q(F_LLIP), q(F_ULIP)) / F.s - 0.04) * 3, 0, 0.45);
+  st.open = st.open === undefined ? openRaw : st.open + (openRaw - st.open) * 0.35;
+  F.open = st.open < 0.015 ? 0 : st.open;
+  F.bridge = toScreen(fl[F_BRIDGE], r);
+  return F;
+}
+// üz tapılmayanda pozadan baş çərçivəsi (qulaqlar, gözlər, ağız)
+function poseHeadFrame(L, r, st) {
+  const P3 = i => (vis(L[i]) ? to3(L[i], r) : null);
+  let a = P3(7), b = P3(8);
+  const eA = P3(2), eB = P3(5), mA = P3(9), mB = P3(10), nose = P3(0);
+  if (!eA || !eB || !mA || !mB || !nose) return null;
+  const eyeMid = lerp3(eA, eB, 0.5), mouth = lerp3(mA, mB, 0.5);
+  if (!a || !b) { const ex = sub3(eB, eA); a = add3(eyeMid, ex, -1.1); b = add3(eyeMid, ex, 1.1); }
+  if (a.x > b.x) [a, b] = [b, a];
+  const S2 = dist(a, b);
+  const S = clamp(len3(sub3(b, a)) * 0.92, S2 * 0.9, S2 * 2);
+  const o = add3(lerp3(a, b, 0.5), norm3(sub3(mouth, eyeMid)), S * 0.05);
+  // üz tərəfi: burun istiqaməti + kameraya tərəf meyl (dərinlik zəif olanda kəllə arxası ilə dönməsin)
+  const front = add3(sub3(nose, o), v3(0, 0, -S * 0.35));
+  const F = steadyFrame(makeFrame(o, sub3(b, a), sub3(mouth, eyeMid), S, front), st, 'phead');
+  F.open = 0;
+  return F;
+}
+// pozanın kobud əl nöqtələrindən 21 nöqtəlik əl düzəlt
+function synthHand(Wr, I, Pk, Th) {
+  const p = new Array(21);
+  p[0] = Wr;
+  const lens = [1, 1.08, 1.0, 0.8];
+  for (let i = 0; i < 4; i++) {
+    const m = lerp3(I, Pk, i / 3), d = norm3(sub3(m, Wr)), L = len3(sub3(m, Wr)) * lens[i], b = 5 + i * 4;
+    p[b] = m; p[b + 1] = add3(m, d, L * 0.42); p[b + 2] = add3(p[b + 1], d, L * 0.26); p[b + 3] = add3(p[b + 2], d, L * 0.2);
+  }
+  const td = norm3(sub3(Th, Wr)), tl = len3(sub3(Th, Wr));
+  p[1] = lerp3(Wr, Th, 0.3); p[2] = lerp3(Wr, Th, 0.7); p[3] = add3(Th, td, tl * 0.25); p[4] = add3(Th, td, tl * 0.5);
+  return p;
+}
+
+// ============================================================
+//              BİR ADAMIN SKELETİNİ YERLƏŞDİR
+// ============================================================
+let HAND_ALL = [];
+function updatePerson(rig, L, r, headF, st, now, handsPx, parts) {
+  const P3 = i => (vis(L[i]) ? to3(L[i], r) : null);
+  let sA = P3(11), sB = P3(12), hA = P3(23), hB = P3(24);
+  if (!sA || !sB) return false;
+  if (sA.x > sB.x) [sA, sB] = [sB, sA];
+  if (hA && hB && hA.x > hB.x) [hA, hB] = [hB, hA];
+  const hasH = !!(hA && hB);
+  const Sw2 = dist(sA, sB);
+  // Gövdənin yana dönməsi kameranın kobud dərinliyindən YOX, çiyinlərin ekranda görünən enindən hesablanır:
+  // gövdə dönəndə çiyinlər daralır. İstinad — başın eni (başı çevirəndə dəyişmir).
+  // Dərinlik yalnız hansı tərəfə dönüldüyünü göstərir. Düz oturanda gövdə tam düz qalır.
+  {
+    const zm = (sA.z + sB.z) / 2, dzRaw = sB.z - sA.z;
+    st.dz = st.dz === undefined ? dzRaw : st.dz + (dzRaw - st.dz) * 0.3;           // dərinlik fərqi (hamarlanmış)
+    let half;
+    if (headF) {
+      // "düz duranda çiyin eni / baş eni" — yalnız baş düz baxanda öyrənilir; bir anlıq səhv ölçü onu pozmur
+      const ratio = Sw2 / headF.s;
+      if (st.wr === undefined) st.wr = ratio;
+      else if (Math.abs(headF.x.z) < 0.25) st.wr += (ratio - st.wr) * (ratio > st.wr ? 0.03 : 0.0015);
+      const w0 = st.wr * headF.s;
+      const cRaw = clamp(Sw2 / w0, 0, 1);
+      st.c = st.c === undefined ? cRaw : st.c + (cRaw - st.c) * 0.4;
+      const yawW = Math.acos(Math.min(1, st.c / 0.975));                             // enə görə dönmə
+      // dərinlik də dönməni təsdiq etməlidir — iki əlamət birlikdə olmasa, gövdə düz qalır
+      const zConf = clamp((Math.abs(st.dz) - 0.06 * w0) / (0.1 * w0), 0, 1);
+      half = Math.sin(yawW * zConf) * w0 / 2 * (Math.sign(st.dz) || 1);
+    } else {
+      half = Math.sign(st.dz) * Math.max(0, Math.abs(st.dz) - Sw2 * 0.12) / 2;
+    }
+    sA = v3(sA.x, sA.y, zm - half); sB = v3(sB.x, sB.y, zm + half);
+  }
+  let Sw = clamp(len3(sub3(sB, sA)), Sw2, Sw2 * 1.8);
+  const sMid = lerp3(sA, sB, 0.5);
+  const hMid = hasH ? lerp3(hA, hB, 0.5) : add3(sMid, v3(0, Sw * 1.35, 0));
+  const F = steadyFrame(makeFrame(sMid, sub3(sB, sA), sub3(hMid, sMid), Sw, null), st, 'torso', 0.026);
+  Sw = F.s;
+  const k = Sw / 39;                                     // px / sm (çiyin eni ≈ 39 sm)
+  const tlRaw = clamp(len3(sub3(hMid, sMid)) / Sw, 0.9, 2.2);
+  st.tl = st.tl === undefined ? tlRaw : Math.abs(tlRaw - st.tl) < 0.015 ? st.tl : st.tl + (tlRaw - st.tl) * 0.2;
+  setFrame(rig.torso, F, Sw, st.tl * Sw, Sw);
+  parts.add('Qabırğalar'); parts.add('Onurğa');
+
+  // ürək və ağciyərlər
+  rig.heart.visible = rig.lungs.visible = organsEl.checked;
+  if (organsEl.checked) {
+    const leftOnScreenLeft = toScreen(L[11], r).x < toScreen(L[12], r).x;   // ürək adamın solundadır
+    const hx = leftOnScreenLeft ? -0.07 : 0.07;
+    const beat = Math.pow(Math.max(0, Math.sin(now / 1000 * Math.PI * 2 * 1.2)), 8);
+    rig.heart.position.set(hx, 0.34, 0.06); rig.heart.rotation.set(0, 0, 0.45 * Math.sign(hx));
+    rig.heart.scale.setScalar(1 + 0.1 * beat);
+    parts.add('Ürək');
+  }
+
+  // çanaq
+  let Hw = Sw * 0.45;
+  if (hasH) {
+    const Hw2 = dist(hA, hB);
+    // çanaq gövdə ilə eyni bucaqda dönür (ombaların dərinliyi də çox səs-küylüdür)
+    const hx = sub3(hB, hA), hxz = v3(hx.x, hx.y, Math.abs(F.x.x) > 0.05 ? hx.x * F.x.z / F.x.x : 0);
+    const G = steadyFrame(makeFrame(hMid, hxz, F.d(0, 1, 0), clamp(len3(hxz), Hw2, Hw2 * 1.8), F.d(0, 0, 1)), st, 'pelvis', 0.026);
+    Hw = G.s;
+    setFrame(rig.pelvis, G, Hw);
+    parts.add('Çanaq');
+  }
+
+  // qollar
+  ARMS.forEach(([sh, el, wr, pk, ix, th], j) => {
+    const A = rig.arm[j], S = P3(sh), E = P3(el);
+    let Wp = P3(wr), hand = null;
+    if (L[wr]) {
+      const pw = toScreen(L[wr], r);
+      let bd = Sw2 * 0.5;
+      for (const h of handsPx) { const d = dist(h.pts[0], pw); if (d < bd) { bd = d; hand = h; } }
+    }
+    if (hand) { hand.owner = rig; Wp = hand.pts[0]; }
+    const lat = S ? perpTo(sub3(S, sMid), F.y) : F.x;
+    if (S && E) {
+      const dir = norm3(sub3(E, S));
+      placeBlob(A.head, add3(S, dir, k * 0.6), dir, lat, k * 2.3, k * 2.3, k * 2.3);
+      place(A.hum, add3(S, dir, k * 1.2), E, k, lat, BL.humerus);
+      parts.add('Qollar');
+    }
+    if (E && Wp) {
+      const dir = norm3(sub3(Wp, E));
+      const axis = perpTo(hand ? sub3(hand.pts[5], hand.pts[17]) : lat, dir);   // mil sümüyü baş barmaq tərəfindədir
+      place(A.rad, add3(E, axis, k * 0.9), add3(Wp, axis, k * 1.1), k, axis, BL.radius);
+      place(A.uln, add3(add3(E, axis, -k * 0.7), dir, -k * 2.4), add3(Wp, axis, -k * 1.0), k, axis, BL.ulna);
+    }
+    const rough = rig.rough[j];
+    const handNear = L[wr] && HAND_ALL.some(h => dist(h, toScreen(L[wr], r)) < Sw2 * 0.8);
+    if (!hand && !handNear && Wp && P3(pk) && P3(ix) && P3(th)) rough.update(synthHand(Wp, P3(ix), P3(pk), P3(th)));
+    else rough.hide();
+  });
+
+  // ayaqlar
+  LEGS.forEach(([hip, knee, ank, heel, toe], j) => {
+    const Lg = rig.leg[j], Hh = P3(hip), K = P3(knee), A = P3(ank), He = P3(heel), To = P3(toe);
+    const lat = Hh ? sub3(Hh, hMid) : (j ? F.x : mul3(F.x, -1));
+    if (Hh && K) {
+      const down = norm3(sub3(K, Hh));
+      const latP = perpTo(lat, down);
+      const troch = add3(add3(Hh, latP, Hw * 0.3), down, Hw * 0.12);
+      const shaftTop = add3(troch, latP, -Hw * 0.06);
+      placeBlob(Lg.head, Hh, down, latP, k * 2.4, k * 2.4, k * 2.4);
+      place(Lg.neck, Hh, shaftTop, k * 1.2, F.f, BL.femNeck);
+      placeBlob(Lg.troch, troch, down, latP, k * 1.9, k * 2.6, k * 1.9);
+      place(Lg.fem, shaftTop, K, k, latP, BL.femur);
+      placeBlob(Lg.pat, add3(add3(K, F.f, k * 2.6), down, -k * 1.0), down, latP, k * 2.1, k * 2.5, k * 1.0);
+      st['lat' + j] = latP;
+      parts.add('Ayaqlar');
+    }
+    if (K && A) {
+      const down = norm3(sub3(A, K));
+      const latP = perpTo(st['lat' + j] || lat, down);
+      place(Lg.tib, add3(K, latP, -k * 0.4), add3(A, latP, -k * 0.4), k, latP, BL.tibia);
+      place(Lg.fib, add3(add3(K, latP, k * 2.4), down, k * 2.2), add3(add3(A, latP, k * 2.0), down, k * 0.9), k, latP, BL.fibula);
+      placeBlob(Lg.mall, add3(A, latP, -k * 1.8), down, latP, k * 1.1, k * 1.4, k * 1.1);
+    }
+    if (A && To) {
+      const fd = norm3(sub3(To, A));
+      const up = K ? norm3(sub3(K, A)) : mul3(F.y, -1);
+      const side = norm3(cross3(fd, up)), Lf = len3(sub3(To, A));
+      placeBlob(Lg.talus, add3(A, fd, k * 1.0), fd, side, k * 1.9, k * 2.4, k * 1.6);
+      if (He) placeBlob(Lg.calc, add3(lerp3(A, He, 0.6), up, -k * 0.6), norm3(sub3(To, He)), side, k * 2.0, k * 3.6, k * 1.9);
+      else Lg.calc.visible = false;
+      placeBlob(Lg.nav, lerp3(A, To, 0.3), fd, side, k * 1.6, k * 1.1, k * 1.3);
+      Lg.cune.forEach((m, c) => placeBlob(m, add3(lerp3(A, To, 0.42), side, (c - 1) * k * 1.5), fd, side, k * 0.9, k * 1.3, k * 1.0));
+      for (let t = 0; t < 5; t++) {
+        const sp = (t - 2) * k * 1.5;
+        const b0 = add3(lerp3(A, To, 0.47), side, sp * 0.7), b1 = add3(lerp3(A, To, 0.8), side, sp);
+        place(Lg.meta[t], b0, b1, k, side, BL.metatarsal);
+        const p1 = add3(b1, fd, Math.min(Lf * 0.14, k * 3));
+        place(Lg.t1[t], b1, p1, k, side, BL.toe1);
+        place(Lg.t2[t], p1, add3(p1, fd, Math.min(Lf * 0.09, k * 2)), k, side, BL.toe2);
+      }
+    }
+  });
+
+  // kəllə və boyun
+  let head = headF;
+  if (head) {
+    const ez = [7, 8].filter(i => vis(L[i])).map(i => (L[i].z || 0) * r.w);
+    const z = ez.length ? ez.reduce((a, b) => a + b) / ez.length : (L[0].z || 0) * r.w;
+    head = withZ(head, z);
+    parts.add('Kəllə 3D');
+  } else {
+    head = poseHeadFrame(L, r, st);
+    if (head) parts.add('Kəllə');
+  }
+  if (head) {
+    rig.skull.update(head, now);
+    const base = head.p(0, 0.5, -0.25), bot = F.p(0, -0.07 * st.tl, -0.2);
+    for (let i = 0; i < 7; i++) place(rig.neck[i], lerp3(base, bot, i / 7), lerp3(base, bot, (i + 0.85) / 7), k * (1.0 + 0.04 * i), F.x, 1);
+  }
+  return true;
+}
+
+// ---------- "Görünməz bədən" ----------
+const maskCanvas = document.createElement('canvas');
+const maskCtx = maskCanvas.getContext('2d');
+let maskPrev = null, maskReady = false;
+function updateMask(arr, w, h) {
+  if (maskCanvas.width !== w || maskCanvas.height !== h) { maskCanvas.width = w; maskCanvas.height = h; maskPrev = null; }
+  if (!maskPrev || maskPrev.length !== arr.length) maskPrev = new Float32Array(arr);
+  const img = maskCtx.createImageData(w, h), d = img.data;
+  for (let i = 0; i < arr.length; i++) {
+    const v = maskPrev[i] = maskPrev[i] * 0.5 + arr[i] * 0.5;
+    d[i * 4 + 3] = clamp((v - 0.3) / 0.4, 0, 1) * 255;
+  }
+  maskCtx.putImageData(img, 0, 0);
+  maskReady = true;
+}
+const bgSaved = document.createElement('canvas');
+let bgReady = false, countdown = 0;
+$('bgBtn').addEventListener('click', () => {
+  if (countdown > 0) return;
+  countdown = 3;
+  const tick = () => {
+    countdown--;
+    if (countdown > 0) setTimeout(tick, 1000);
+    else {
+      const r = videoRect();
+      bgSaved.width = W; bgSaved.height = H;
+      const b = bgSaved.getContext('2d');
+      b.translate(W, 0); b.scale(-1, 1);
+      b.drawImage(video, W - r.x - r.w, r.y, r.w, r.h);
+      bgReady = true;
+      if (!invisEl.checked) { invisEl.checked = true; loadSegmenter(); }
+    }
+  };
+  setTimeout(tick, 1000);
+});
+const frameC = document.createElement('canvas'), frameX = frameC.getContext('2d');
+const layerC = document.createElement('canvas'), layerX = layerC.getContext('2d');
+function drawBackdrop(r) {
+  bctx.globalAlpha = 1; bctx.fillStyle = '#000'; bctx.fillRect(0, 0, W, H);
+  if (video.readyState < 2) return;
+  for (const c of [frameC, layerC]) if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  frameX.save(); frameX.clearRect(0, 0, W, H);
+  frameX.translate(W, 0); frameX.scale(-1, 1);
+  frameX.drawImage(video, W - r.x - r.w, r.y, r.w, r.h);
+  frameX.restore();
+  if (invisEl.checked && maskReady) {
+    layerX.save(); layerX.clearRect(0, 0, W, H);
+    if (bgReady) layerX.drawImage(bgSaved, 0, 0); else { layerX.fillStyle = '#050505'; layerX.fillRect(0, 0, W, H); }
+    layerX.globalCompositeOperation = 'destination-in';
+    layerX.filter = 'blur(6px)';
+    layerX.translate(W, 0); layerX.scale(-1, 1);
+    layerX.drawImage(maskCanvas, W - r.x - r.w, r.y, r.w, r.h);
+    layerX.restore();
+    frameX.drawImage(layerC, 0, 0);
+  }
+  // Effektlər qarışdırma rejimləri ilə qurulur (ctx.filter iPhone Safari-də işləmir)
+  const f = fleshEl.value / 100;
+  const fill = (op, style) => { bctx.globalCompositeOperation = op; bctx.fillStyle = style; bctx.fillRect(0, 0, W, H); };
+  bctx.save();
+  if (STYLE === 'real') {
+    // 0 — tam qaranlıq (yalnız skelet), 100 — kamera tam parlaq
+    if (f > 0.005) {
+      bctx.drawImage(frameC, 0, 0, W, H);
+      fill('saturation', `rgba(128,128,128,${0.5 - 0.4 * f})`);          // rəngləri bir az solğunlaşdır
+      const dark = 1 - Math.min(1, f * 1.05);
+      if (dark > 0) fill('source-over', `rgba(0,0,0,${dark})`);           // qaranlıqlaşdır
+    }
+  } else if (f > 0.005) {
+    bctx.drawImage(frameC, 0, 0, W, H);
+    fill('saturation', '#808080');                                         // boz
+    fill('difference', '#ffffff');                                         // tərs (rentgen filmi)
+    fill('multiply', '#4fb8ef');                                           // mavi çalar
+    fill('source-over', `rgba(0,0,0,${1 - 0.55 * f})`);                   // parlaqlıq
+  }
+  bctx.restore();
+}
+
+// ============================================================
+//                         KADR
+// ============================================================
+let scan = 0;
+function render(now) {
+  const newStyle = styleEl.value === 'xray' ? 'xray' : 'real';
+  STYLE = newStyle;
+  const g = glowEl.value / 100;
+  sun.castShadow = shadowsEl.checked && STYLE === 'real';
+  sun.intensity = 1.2 + 1.8 * g; hemi.intensity = 0.25 + 0.4 * g;
+  const r = videoRect();
+  drawBackdrop(r);
+
+  for (const pool of Object.values(pools)) for (const rig of pool.values()) rig.used = false;
+  const minWH = Math.min(W, H);
+
+  // əllər: bir adamın biləyinə yaxın olanlar və ya kameraya çox yaxın olanlar
+  const poseWrists = [];
+  for (const p of poses) {
+    const sw = dist(toScreen(p.lms[11], r), toScreen(p.lms[12], r));
+    for (const i of [15, 16]) poseWrists.push({ pt: toScreen(p.lms[i], r), z: (p.lms[i].z || 0) * r.w, sw });
+  }
+  const handsPx = [];
+  for (const h of hands) {
+    const w2 = toScreen(h.lms[0], r), size = dist(w2, toScreen(h.lms[9], r));
+    let near = null;
+    for (const pw of poseWrists) if (dist(pw.pt, w2) < Math.max(pw.sw * 0.7, size * 2) && (!near || dist(pw.pt, w2) < dist(near.pt, w2))) near = pw;
+    if (poses.length && !near && size < minWH * 0.12) continue;      // saxta əl
+    const baseZ = near ? near.z : 0;
+    handsPx.push({ h, pts: h.lms.map(l => v3(r.x + (1 - l.x) * r.w, r.y + l.y * r.h, (l.z || 0) * r.w + baseZ)) });
+  }
+  HAND_ALL = handsPx.map(h => h.pts[0]);
+
+  // kəllə yalnız indi görünən üzdən; üz itəndə kəllə dərhal bədənin pozasına keçir (donub qalmır)
+  const heads = faces.filter(f => f.live || !poses.length).map(f => ({ f, F: headFrame(f.lms, r, f.state), used: false })).filter(h => h.F);
+  const parts = new Set();
+  let people = 0;
+  for (const p of poses) {
+    let head = null;
+    if (vis(p.lms[0])) {
+      const nose = toScreen(p.lms[0], r);
+      let bd = Infinity;
+      for (const h of heads) {
+        if (h.used) continue;
+        const d = dist(h.F.bridge, nose);
+        if (d < bd && d < h.F.s * 0.8) { bd = d; head = h; }
+      }
+    }
+    if (head) head.used = true;
+    const rig = getRig('person', p.id, PersonRig);
+    rig.setAlpha(p.alpha);
+    if (updatePerson(rig, p.lms, r, head ? head.F : null, p.state, now, handsPx, parts)) people++;
+    else rig.root.visible = false;
+  }
+  for (const h of heads) {
+    if (h.used || (poses.length && h.F.s < minWH * 0.12)) continue;
+    const rig = getRig('face', h.f.id, FaceRig);
+    rig.setAlpha(h.f.alpha);
+    rig.skull.update(h.F, now); parts.add('Kəllə 3D'); people = Math.max(people, 1);
+  }
+  for (const hp of handsPx) {
+    const rig = getRig('hand', hp.h.id, HandOnlyRig);
+    rig.setAlpha(hp.h.alpha);
+    rig.hand.update(hp.pts);
+  }
+  for (const pool of Object.values(pools)) for (const rig of pool.values()) if (!rig.used) rig.root.visible = false;
+
+  renderer.render(scene, camera);
+
+  // üst qat: kənarlarda qaralma, tarama, geri sayım, yazı
+  octx.clearRect(0, 0, W, H);
+  if (STYLE === 'xray') {
+    scan = (scan + H * 0.006) % (H * 1.4);
+    const sy = scan - H * 0.2;
+    const sg = octx.createLinearGradient(0, sy - 60, 0, sy + 4);
+    sg.addColorStop(0, 'rgba(100,220,255,0)'); sg.addColorStop(1, 'rgba(100,220,255,0.16)');
+    octx.fillStyle = sg; octx.fillRect(0, sy - 60, W, 64);
+  }
+  const v = octx.createRadialGradient(W / 2, H / 2, minWH * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.55)');
+  octx.fillStyle = v; octx.fillRect(0, 0, W, H);
+  if (countdown > 0) {
+    octx.fillStyle = 'rgba(0,0,0,0.5)'; octx.fillRect(0, 0, W, H);
+    octx.fillStyle = '#fff'; octx.textAlign = 'center'; octx.textBaseline = 'middle';
+    octx.font = `900 ${minWH * 0.3}px "Segoe UI", sans-serif`; octx.fillText(countdown, W / 2, H / 2);
+    octx.font = `600 ${minWH * 0.04}px "Segoe UI", sans-serif`;
+    octx.fillText('Kadrdan çıx! Boş otağın şəkli çəkiləcək', W / 2, H / 2 + minWH * 0.2);
+  }
+  octx.fillStyle = STYLE === 'real' ? 'rgba(255,240,220,0.5)' : 'rgba(150,230,255,0.55)';
+  octx.font = '13px Consolas, monospace'; octx.textAlign = 'right'; octx.textBaseline = 'alphabetic';
+  octx.fillText(`${STYLE === 'real' ? 'SKELETON 3D' : 'X-RAY 3D'} · ${fps} FPS · ${new Date().toLocaleTimeString()}`, W - 16, H - 16);
+
+  if (handLm) {
+    const slow = detFps > 0 && detFps < 14 ? ` · 🐢 yavaşdır (${detFps}/san) — "Keyfiyyət: Sürətli" seç` : '';
+    statusEl.textContent = (people || handsPx.length
+      ? `👥 ${people} nəfər · ${[...parts].join(', ') || 'əllər'}${parts.has('Ayaqlar') ? '' : ' · ayaqlar üçün uzaqlaş'}`
+      : 'Kadrda heç kim yoxdur — kameranın qarşısına keç 🧍') + slow;
+  }
+}
+
+$('snap').addEventListener('click', () => {
+  const c = document.createElement('canvas'); c.width = W * DPR; c.height = H * DPR;
+  const x = c.getContext('2d');
+  x.drawImage(bgC, 0, 0, c.width, c.height); x.drawImage(glC, 0, 0, c.width, c.height); x.drawImage(ovC, 0, 0, c.width, c.height);
+  const a = document.createElement('a'); a.download = 'skelet-3d.png'; a.href = c.toDataURL('image/png'); a.click();
+});
+
+function loop(now) {
+  now = now || 0;
+  detect(); render(now);
+  fpsFrames++;
+  if (now - fpsT > 1000) { fps = fpsFrames; detFps = detFrames; fpsFrames = 0; detFrames = 0; fpsT = now; }
+  requestAnimationFrame(loop);
+}
+/*__TEST__*/requestAnimationFrame(loop);
+</script>
+</body>
+</html>

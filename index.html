@@ -9,6 +9,9 @@
   html, body { width: 100%; height: 100%; overflow: hidden; background: #000; color: #cfefff;
     font-family: "Segoe UI", system-ui, sans-serif; }
   video { display: none; }
+  #vig { position: fixed; inset: 0; pointer-events: none; display: none;
+    background: radial-gradient(ellipse at center, rgba(0,0,0,0) 45%, rgba(0,0,0,0.55) 100%); }
+  body.mobile #vig { display: block; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   #panel { position: fixed; top: 10px; left: 10px; display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap;
     background: rgba(0,20,30,.72); backdrop-filter: blur(8px); padding: 8px 12px; border-radius: 12px;
@@ -56,6 +59,7 @@
 <canvas id="bg"></canvas>
 <div id="glwrap"></div>
 <canvas id="ov"></canvas>
+<div id="vig"></div>
 
 <button id="hide" title="Paneli gizlət / göstər">☰</button>
 <div id="panel">
@@ -83,6 +87,7 @@
   <label><input id="organs" type="checkbox"> Ürək və ağciyər</label>
   <label><input id="brain" type="checkbox" checked> Beyin yoxlaması 😂</label>
   <label title="Bədənini kadrdan silir, yalnız skelet qalır"><input id="invis" type="checkbox"> Görünməz bədən</label>
+  <label title="Barmaqlar və üz ayrıca modellə izlənir. Telefonda ağırdır, ona görə orada standart olaraq söndürülüb"><input id="detail" type="checkbox" checked> Detallı əllər və üz</label>
   <button id="bgBtn" title="Kadrdan çıx — 3 saniyə sonra boş otağın şəkli çəkilir">🚪 Boş otağı yadda saxla</button>
   <button id="snap">📸 Şəkil çək</button>
   <span id="status">Kamera gözlənilir…</span>
@@ -130,7 +135,13 @@ if (IS_MOBILE) {
   qualityEl.value = 'pose_landmarker_lite';
   shadowsEl.checked = false;
   $('panel').style.display = 'none';
+  $('detail').checked = false;          // telefonda əl və üz modelləri standart olaraq sönülü
+  document.body.classList.add('mobile');  // vignette CSS ilə
 }
+const detailEl = $('detail');
+// telefonda aşkarlama saniyədə ~15 dəfə
+const DETECT_INTERVAL = IS_MOBILE ? 1000 / 15 : 0;
+let lastDetectT = -Infinity;
 const FACE_IDS = [1, 10, 13, 14, 152, 168, 234, 454];
 const F_NOSE = 0, F_TOP = 1, F_ULIP = 2, F_LLIP = 3, F_CHIN = 4, F_BRIDGE = 5, F_CHEEK1 = 6, F_CHEEK2 = 7;
 
@@ -138,7 +149,7 @@ const F_NOSE = 0, F_TOP = 1, F_ULIP = 2, F_LLIP = 3, F_CHIN = 4, F_BRIDGE = 5, F
 //                    THREE.JS SƏHNƏSİ
 // Ortoqrafik kamera: 1 vahid = 1 ekran pikseli, ona görə skelet videoya tam üst-üstə düşür.
 // ============================================================
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+const renderer = new THREE.WebGLRenderer({ antialias: !IS_MOBILE, alpha: true, preserveDrawingBuffer: true });
 renderer.setClearColor(0x000000, 0);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.9;
@@ -162,7 +173,7 @@ scene.add(sun); scene.add(sun.target);
 
 let W = 0, H = 0, DPR = 1;
 function layout() {
-  DPR = window.devicePixelRatio || 1;
+  DPR = IS_MOBILE ? 1 : (window.devicePixelRatio || 1);   // telefonda 2D kətanlar DPR=1
   W = window.innerWidth; H = window.innerHeight;
   for (const c of [bgC, ovC]) { c.width = W * DPR; c.height = H * DPR; }
   bctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -811,15 +822,8 @@ async function start() {
     startBtn.textContent = 'Modellər yüklənir…';
     fileset = await MP.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
     // ardıcıl yüklə: telefonun yaddaşı az olanda üçü birdən yüklənəndə çökə bilir
-    handLm = await createTask(MP.HandLandmarker, MODELS + 'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', {
-      runningMode: 'VIDEO', numHands: maxPeople() * 2,
-      minHandDetectionConfidence: 0.65, minHandPresenceConfidence: 0.65, minTrackingConfidence: 0.6,
-    });
     poseLm = await createPose();
-    faceLm = await createTask(MP.FaceLandmarker, MODELS + 'face_landmarker/face_landmarker/float16/1/face_landmarker.task', {
-      runningMode: 'VIDEO', numFaces: maxPeople(),
-      minFaceDetectionConfidence: 0.6, minFacePresenceConfidence: 0.6, minTrackingConfidence: 0.6,
-    });
+    if (detailEl.checked) await loadDetailModels();
     $('start').style.display = 'none';
     if (invisEl.checked) loadSegmenter();
   } catch (e) {
@@ -831,6 +835,25 @@ async function start() {
   }
 }
 startBtn.addEventListener('click', start);
+
+// Əl və üz modelləri: kompüterdə başlanğıcda, telefonda yalnız "Detallı əllər və üz" yandırılanda yüklənir
+let detailLoading = false;
+async function loadDetailModels() {
+  if ((handLm && faceLm) || detailLoading || !fileset) return;
+  detailLoading = true;
+  try {
+    if (!handLm) handLm = await createTask(MP.HandLandmarker, MODELS + 'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', {
+      runningMode: 'VIDEO', numHands: maxPeople() * 2,
+      minHandDetectionConfidence: 0.65, minHandPresenceConfidence: 0.65, minTrackingConfidence: 0.6,
+    });
+    if (!faceLm) faceLm = await createTask(MP.FaceLandmarker, MODELS + 'face_landmarker/face_landmarker/float16/1/face_landmarker.task', {
+      runningMode: 'VIDEO', numFaces: maxPeople(),
+      minFaceDetectionConfidence: 0.6, minFacePresenceConfidence: 0.6, minTrackingConfidence: 0.6,
+    });
+  } catch (e) { console.error(e); detailEl.checked = false; }
+  detailLoading = false;
+}
+detailEl.addEventListener('change', () => { if (detailEl.checked) loadDetailModels(); });
 
 async function loadSegmenter() {
   if (segLm || segLoading || !fileset) return;
@@ -848,7 +871,9 @@ peopleEl.addEventListener('change', async () => {
   busy = true;
   try {
     const n = maxPeople();
-    await Promise.all([poseLm.setOptions({ numPoses: n }), handLm.setOptions({ numHands: n * 2 }), faceLm.setOptions({ numFaces: n })]);
+    await Promise.all([poseLm.setOptions({ numPoses: n }),
+      handLm ? handLm.setOptions({ numHands: n * 2 }) : null,
+      faceLm ? faceLm.setOptions({ numFaces: n }) : null]);
   } catch (e) { console.error(e); }
   busy = false;
 });
@@ -870,15 +895,18 @@ function nms(list, centerFn, sizeFn, scoreFn, k) {
 const vsum = (l, ids) => ids.reduce((s, i) => s + (l[i].visibility ?? 1), 0) / ids.length;
 
 function detect() {
-  if (!handLm || busy || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  if (!poseLm || busy || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  const t = performance.now();
+  if (t - lastDetectT < DETECT_INTERVAL) return;          // telefonda sürət limiti (~15/san)
+  lastDetectT = t;
   lastVideoTime = video.currentTime;
   frameNo++; detFrames++;
-  const t = performance.now();
+  const useDetail = detailEl.checked && handLm && faceLm;
   const rawPoses = poseLm.detectForVideo(video, t).landmarks || [];
-  const rawHands = handLm.detectForVideo(video, t).landmarks || [];
-  // telefonda üz hər 2-ci kadrda (sürət üçün)
+  const rawHands = useDetail ? (handLm.detectForVideo(video, t).landmarks || []) : [];
+  // telefonda üz hər 2-ci kadrda (sürət üçün); detallı rejim sönülü olanda üz izi boşaldılır, kəllə pozadan gəlir
   const doFace = !IS_MOBILE || frameNo % 2 === 0 || !faces.length;
-  const rawFaces = doFace ? (faceLm.detectForVideo(video, t).faceLandmarks || []).map(f => FACE_IDS.map(i => f[i])) : null;
+  const rawFaces = !useDetail ? [] : doFace ? (faceLm.detectForVideo(video, t).faceLandmarks || []).map(f => FACE_IDS.map(i => f[i])) : null;
   processDetections(rawPoses, rawHands, rawFaces, t / 1000);
   if (segLm && invisEl.checked && frameNo % 2 === 1) {
     segLm.segmentForVideo(video, t, res => {
@@ -1366,6 +1394,11 @@ function drawBackdrop(r) {
 //                         KADR
 // ============================================================
 let scan = 0;
+function drawVignette(ctx, w, h) {
+  const v = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.75);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, w, h);
+}
 function render(now) {
   const newStyle = styleEl.value === 'xray' ? 'xray' : 'real';
   STYLE = newStyle;
@@ -1440,9 +1473,7 @@ function render(now) {
     sg.addColorStop(0, 'rgba(100,220,255,0)'); sg.addColorStop(1, 'rgba(100,220,255,0.16)');
     octx.fillStyle = sg; octx.fillRect(0, sy - 60, W, 64);
   }
-  const v = octx.createRadialGradient(W / 2, H / 2, minWH * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
-  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.55)');
-  octx.fillStyle = v; octx.fillRect(0, 0, W, H);
+  if (!IS_MOBILE) drawVignette(octx, W, H);   // telefonda vignette CSS ilə (#vig)
   if (countdown > 0) {
     octx.fillStyle = 'rgba(0,0,0,0.5)'; octx.fillRect(0, 0, W, H);
     octx.fillStyle = '#fff'; octx.textAlign = 'center'; octx.textBaseline = 'middle';
@@ -1454,8 +1485,8 @@ function render(now) {
   octx.font = '13px Consolas, monospace'; octx.textAlign = 'right'; octx.textBaseline = 'alphabetic';
   octx.fillText(`${STYLE === 'real' ? 'SKELETON 3D' : 'X-RAY 3D'} · ${fps} FPS · ${new Date().toLocaleTimeString()}`, W - 16, H - 16);
 
-  if (handLm) {
-    const slow = detFps > 0 && detFps < 14 ? ` · 🐢 yavaşdır (${detFps}/san) — "Keyfiyyət: Sürətli" seç` : '';
+  if (poseLm) {
+    const slow = detFps > 0 && detFps < (IS_MOBILE ? 10 : 14) ? ` · 🐢 yavaşdır (${detFps}/san) — "Keyfiyyət: Sürətli" seç` : '';
     statusEl.textContent = (people || handsPx.length
       ? `👥 ${people} nəfər · ${[...parts].join(', ') || 'əllər'}${parts.has('Ayaqlar') ? '' : ' · ayaqlar üçün uzaqlaş'}`
       : 'Kadrda heç kim yoxdur — kameranın qarşısına keç 🧍') + slow;
@@ -1466,6 +1497,7 @@ $('snap').addEventListener('click', () => {
   const c = document.createElement('canvas'); c.width = W * DPR; c.height = H * DPR;
   const x = c.getContext('2d');
   x.drawImage(bgC, 0, 0, c.width, c.height); x.drawImage(glC, 0, 0, c.width, c.height); x.drawImage(ovC, 0, 0, c.width, c.height);
+  if (IS_MOBILE) drawVignette(x, c.width, c.height);   // ekrandakı CSS vignette şəkildə də olsun
   const a = document.createElement('a'); a.download = 'skelet-3d.png'; a.href = c.toDataURL('image/png'); a.click();
 });
 
